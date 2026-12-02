@@ -19,7 +19,8 @@ const SALT_BYTES = 16;
 const DUMMY_SALT = "00".repeat(SALT_BYTES); // for hashing when user missing, same length as a real salt
 const USERNAME_MIN = 3;
 const USERNAME_MAX = 20;
-const USERNAME_RE = new RegExp(`^[A-Za-z0-9_]{${USERNAME_MIN},${USERNAME_MAX}}$`);
+const USERNAME_PATTERN = `[A-Za-z0-9_]{${USERNAME_MIN},${USERNAME_MAX}}`; // also used by the profile route
+const USERNAME_RE = new RegExp(`^${USERNAME_PATTERN}$`);
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 200;
 const FAIL_LIMIT = 5;
@@ -194,7 +195,7 @@ async function register(env: Env, req: Request): Promise<Response> {
   const username = String(data.username ?? "").trim();
   const password = String(data.password ?? "");
   if (!USERNAME_RE.test(username)) throw new ApiError(400, `Username: ${USERNAME_MIN}-${USERNAME_MAX} letters, numbers or underscore`);
-  if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) throw new ApiError(400, "Password at least 8 characters");
+  if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) throw new ApiError(400, `Password at least ${PASSWORD_MIN} characters`);
 
   const salt = randomHex(SALT_BYTES);
   const hash = await hashPassword(password, salt, PBKDF2_ITER);
@@ -501,7 +502,7 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (method === "POST" && friendAction) return friendChange(env, req, me, friendAction);
   if (method === "GET" && path === "/api/feed") return feed(env, me, url);
   if (method === "GET" && path === "/api/explore") return explore(env, me, url);
-  let m = path.match(/^\/api\/profile\/([A-Za-z0-9_]{3,20})$/);
+  let m = path.match(new RegExp(`^/api/profile/(${USERNAME_PATTERN})$`));
   if (method === "GET" && m) return profile(env, me, m[1], url);
   if (method === "POST" && path === "/api/posts") return createPost(env, req, me);
   m = path.match(/^\/api\/posts\/(\d+)$/);
