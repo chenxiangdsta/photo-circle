@@ -143,16 +143,29 @@
     moreBtn.hidden = true;
     app.replaceChildren(top, list, el("div", { class: "center" }, moreBtn));
     let cursor = 0;
+    let loading = false; // aiyo, issue #3: two clicks = two requests for the SAME page. Guard lah.
+    const seen = new Set(); // post ids already on screen, last defence so nobody gets shown twice
     async function load() {
-      const d = await api(endpoint + (cursor ? "?before=" + cursor : ""));
-      if (headerFn && !cursor) top.replaceChildren(headerFn(d));
-      for (const p of d.posts) {
-        const card = postCard(p, () => card.remove());
-        list.append(card);
-        cursor = p.id;
+      if (loading) return; // one request at a time, second click can go and sit down
+      loading = true;
+      moreBtn.disabled = true;
+      try {
+        const d = await api(endpoint + (cursor ? "?before=" + cursor : ""));
+        if (headerFn && !cursor) top.replaceChildren(headerFn(d));
+        for (const p of d.posts) {
+          cursor = p.id;
+          if (seen.has(p.id)) continue; // already got this one, skip la
+          seen.add(p.id);
+          const card = postCard(p, () => card.remove());
+          list.append(card);
+        }
+        moreBtn.hidden = !d.more;
+        if (!list.children.length) list.append(emptyNode());
+      } finally {
+        // must always recover, even when the request kena error, else button dead forever
+        loading = false;
+        moreBtn.disabled = false;
       }
-      moreBtn.hidden = !d.more;
-      if (!list.children.length) list.append(emptyNode());
     }
     moreBtn.addEventListener("click", () => load().catch((e) => toast(e.message))); // fail here = toast only, old posts stay
     // First page: show inline error + retry instead of blank page. Wah so much work for one blank page.
