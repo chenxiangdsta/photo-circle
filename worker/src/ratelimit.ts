@@ -2,9 +2,11 @@
 // is one small unit. Issue #2: the old Python FAILS dict grew forever, aiyo. Chu Kang
 // very tired of fixing the same thing in every language hor.
 
-export const FAIL_LIMIT = 5; // per key (one username from one IP, or one IP for invite codes)
+export const FAIL_LIMIT = 5; // per key (one username from one IP, or one IP for signups)
 export const IP_LOGIN_LIMIT = 20; // all usernames from one IP, higher so shared wifi never kena
-export const FAIL_WINDOW = 300; // seconds. Rows older than this count for nothing.
+export const FAIL_WINDOW = 300; // seconds. Login rows older than this count for nothing.
+export const SIGNUP_LIMIT = 20; // signup attempts per IP per hour. Open signup, so stop one script filling the free DB.
+export const SIGNUP_WINDOW = 3600; // seconds. Longest window of any limiter, so tidy-up keeps rows this long.
 export const MAX_ROWS = 50_000; // hard cap on table size, whatever the attacker does
 export const MAX_USERNAME = 20; // same as USERNAME_RE upper bound in index.ts
 
@@ -22,16 +24,16 @@ export function usernameOk(username: string): boolean {
   return username.length <= MAX_USERNAME;
 }
 
-export async function tooMany(db: D1Database, key: string, limit = FAIL_LIMIT): Promise<boolean> {
+export async function tooMany(db: D1Database, key: string, limit = FAIL_LIMIT, window = FAIL_WINDOW): Promise<boolean> {
   const r = await db
     .prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key=? AND at>?")
-    .bind(key, now() - FAIL_WINDOW)
+    .bind(key, now() - window)
     .first<{ n: number }>();
   return (r?.n ?? 0) >= limit;
 }
 
 // Only ever writes on failure. Two cheap deletes ride along in the same batch:
-//  1. expired rows: range scan on idx_attempts_at (migration 0002), touches only dead rows,
+//  1. expired rows (older than the longest window, the signup hour): range scan on idx_attempts_at (migration 0002), touches only dead rows,
 //     so an attacker cannot make it expensive. Without that index it was a full table
 //     scan every failure, wah lau, that one is the real DoS lah.
 //  2. hard cap: rowid is only ever increasing, so "rowid <= max - MAX_ROWS" is a primary-key
@@ -42,7 +44,7 @@ export async function noteFail(db: D1Database, ...keys: string[]): Promise<void>
   const t = now();
   await db.batch([
     ...keys.map((k) => db.prepare("INSERT INTO login_attempts (key, at) VALUES (?,?)").bind(k, t)),
-    db.prepare("DELETE FROM login_attempts WHERE at<?").bind(t - FAIL_WINDOW),
+    db.prepare("DELETE FROM login_attempts WHERE at<?").bind(t - SIGNUP_WINDOW),
     db.prepare("DELETE FROM login_attempts WHERE rowid <= (SELECT MAX(rowid) FROM login_attempts) - ?").bind(MAX_ROWS),
   ]);
 }

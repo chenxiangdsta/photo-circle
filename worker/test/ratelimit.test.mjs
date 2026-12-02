@@ -1,4 +1,5 @@
-// Rate-limit checks. Run LAST: failed invite codes are counted per IP, and locally every request is the same IP.
+// Rate-limit checks. Run last. Locally every normal request shares one IP ("local"), so the signup
+// test uses made-up CF-Connecting-IP headers. On Cloudflare that header is set by the edge and cannot be faked.
 import { Client, makeChecker } from "../scripts/lib.mjs";
 
 const BASE = process.env.BASE;
@@ -11,12 +12,12 @@ for (let i = 0; i < 6; i++) {
 }
 check("login: 5 failures then 429", statuses, [401, 401, 401, 401, 401, 429]);
 
-const inv = [];
-for (let i = 0; i < 8; i++) {
-  inv.push((await new Client(BASE).req("POST", "/api/register", { json: { username: "inv" + sfx + i, password: "password1", invite: "wrong" } })).status);
-}
-check("invite: gets rate limited", inv.includes(429), true);
-check("invite: even the right code is blocked while limited",
-  (await new Client(BASE).req("POST", "/api/register", { json: { username: "inv" + sfx + "ok", password: "password1", invite: process.env.INVITE_CODE } })).status, 429);
+const signup = (i, ip) =>
+  new Client(BASE).req("POST", "/api/register", { json: { username: `bulk${sfx}${i}`, password: "password1" }, headers: { "CF-Connecting-IP": ip } });
+const results = [];
+for (let i = 0; i < 21; i++) results.push((await signup(i, "198.51.100.7")).status);
+check("signup: first 20 from one IP succeed", results.slice(0, 20).every((s) => s === 200), true);
+check("signup: 21st from the same IP gets 429", results[20], 429);
+check("signup: a different IP is unaffected", (await signup(99, "198.51.100.8")).status, 200);
 
 done();

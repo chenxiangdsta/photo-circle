@@ -4,7 +4,6 @@
 import { Client, concatBytes, fakePng, makeChecker, photoForm, pngChunk } from "../scripts/lib.mjs";
 
 const BASE = process.env.BASE;
-const INVITE = process.env.INVITE_CODE;
 const { check, done } = makeChecker();
 const sfx = Math.random().toString(16).slice(2, 8);
 
@@ -77,7 +76,7 @@ function fakeWebp() {
 
 // ---- accounts ----
 const u = new Client(BASE);
-const reg = await u.req("POST", "/api/register", { json: { username: "strip_" + sfx, password: "password1", invite: INVITE } });
+const reg = await u.req("POST", "/api/register", { json: { username: "strip_" + sfx, password: "password1" } });
 check("register", reg.status, 200);
 
 async function roundTrip(label, bytes, mime, name) {

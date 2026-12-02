@@ -3,13 +3,12 @@
 // Aiyoyo, translate the whole Python server into TypeScript. Same behaviour, same routes,
 // different language. Chu Kang not happy, but boss say go, then go lor.
 
-import { FAIL_WINDOW, IP_LOGIN_LIMIT, clearFails, loginKeys, noteFail, tooMany, usernameOk } from "./ratelimit";
+import { FAIL_WINDOW, IP_LOGIN_LIMIT, SIGNUP_LIMIT, SIGNUP_WINDOW, clearFails, loginKeys, noteFail, tooMany, usernameOk } from "./ratelimit";
 import { StripError, stripMetadata } from "./strip";
 
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  INVITE_CODE?: string; // secret, set with `wrangler secret put INVITE_CODE`
 }
 
 const MAX_IMAGE = 1_500_000; // bytes. D1 caps a value at 2 MB, keep some room.
@@ -164,23 +163,16 @@ async function startSession(env: Env, req: Request, userId: number): Promise<[st
 // ---------- accounts ----------
 async function register(env: Env, req: Request): Promise<Response> {
   const data = await bodyJson(req);
-  const ipKey = "inv|" + clientIp(req);
-  if (await tooMany(env.DB, ipKey)) throw new ApiError(429, TOO_MANY_MSG);
-
-  const expected = env.INVITE_CODE;
-  if (!expected) throw new ApiError(403, "Signup is closed");
-  const invite = String(data.invite ?? "");
-  // hash both so lengths match and compare is constant time
-  if (!timingEq(await sha256hex(invite), await sha256hex(expected))) {
-    await noteFail(env.DB, ipKey);
-    throw new ApiError(403, "Wrong invite code");
-  }
+  // Anyone with the link can sign up, so cap attempts per IP. Cloudflare sets CF-Connecting-IP, clients cannot fake it.
+  const ipKey = "signup|" + clientIp(req);
+  if (await tooMany(env.DB, ipKey, SIGNUP_LIMIT, SIGNUP_WINDOW)) throw new ApiError(429, "Too many signups from here. Try again in an hour.");
 
   const username = String(data.username ?? "").trim();
   const password = String(data.password ?? "");
   if (!USERNAME_RE.test(username)) throw new ApiError(400, `Username: ${USERNAME_MIN}-${USERNAME_MAX} letters, numbers or underscore`);
   if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) throw new ApiError(400, `Password at least ${PASSWORD_MIN} characters`);
 
+  await noteFail(env.DB, ipKey); // counts every valid-looking attempt, so duplicate-name spam is limited too
   const salt = randomHex(SALT_BYTES);
   const hash = await hashPassword(password, salt, PBKDF2_ITER);
   let id: number;

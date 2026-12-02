@@ -3,7 +3,6 @@
 //   node scripts/seed.mjs --base https://<your-worker>.workers.dev          bots only
 //   node scripts/seed.mjs --base http://127.0.0.1:8787 --demo               bots + demo logins
 //
-// Needs the signup invite code in the INVITE_CODE environment variable (never on the command line).
 // Safe to re-run: bots that exist are skipped, demo users are logged into, posts are not duplicated.
 // Bots get random passwords that are thrown away, so nobody can log in as a bot.
 // Demo logins have a PUBLIC password. Use --demo on local databases only, never on the live site.
@@ -21,11 +20,6 @@ const assets = join(here, "..", "seed-assets");
 const argv = process.argv.slice(2);
 const base = argv.includes("--base") ? argv[argv.indexOf("--base") + 1] : "http://127.0.0.1:8787";
 const demo = argv.includes("--demo");
-const invite = process.env.INVITE_CODE;
-if (!invite) {
-  console.error("Set the INVITE_CODE environment variable first (the signup invite code).");
-  process.exit(2);
-}
 const manifest = JSON.parse(readFileSync(join(assets, "manifest.json"), "utf8"));
 const photo = (file) => new Uint8Array(readFileSync(join(assets, file)));
 
@@ -43,7 +37,7 @@ async function upload(client, p, visibility) {
 const bots = new Map(); // name -> client, only for bots created in THIS run
 for (const name of manifest.bots) {
   const c = new Client(base);
-  const r = await c.req("POST", "/api/register", { json: { username: name, password: randomUUID() + randomUUID(), invite } });
+  const r = await c.req("POST", "/api/register", { json: { username: name, password: randomUUID() + randomUUID() } });
   if (r.status === 409) console.log(`${name}: already there, skip`);
   else {
     await must(r, `register ${name}`);
@@ -62,7 +56,7 @@ if (demo) {
     const c = new Client(base);
     let r = await c.req("POST", "/api/login", { json: { username: name, password: manifest.demoPassword } });
     if (r.status === 401) {
-      r = await c.req("POST", "/api/register", { json: { username: name, password: manifest.demoPassword, invite } });
+      r = await c.req("POST", "/api/register", { json: { username: name, password: manifest.demoPassword } });
       console.log(`${name}: created`);
     } else console.log(`${name}: already there, skip`);
     await must(r, `login/register ${name}`);

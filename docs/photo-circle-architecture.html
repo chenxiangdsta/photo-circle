@@ -35,15 +35,15 @@
     <tr><td>friendships</td><td>requester_id, addressee_id, status (<code>pending</code> or <code>accepted</code>), created_at</td></tr>
     <tr><td>posts</td><td>id, user_id, caption, visibility (<code>friends</code> default, or <code>everyone</code>), mime, created_at</td></tr>
     <tr><td>post_images</td><td>post_id, data (BLOB). Kept apart from <code>posts</code> so feed queries never read image bytes</td></tr>
-    <tr><td>login_attempts</td><td>key, at. Failed logins and failed invite codes, so rate limiting survives restarts</td></tr>
+    <tr><td>login_attempts</td><td>key, at. Failed logins and signup attempts, so rate limiting survives restarts</td></tr>
   </table>
 
   <h2>Auth</h2>
   <ul>
-    <li>Signup needs the shared invite code, stored as the Cloudflare secret <code>INVITE_CODE</code> (set by the owner with <code>wrangler secret put</code>, never committed). It is compared in constant time. With no secret set, signup is closed.</li>
+    <li>Signup is open to anyone with the link. An invite code was considered and dropped as unnecessary for a small demo shared by link. The guard is a per-IP cap on signup attempts (see rate limiting below). The IP comes from the <code>CF-Connecting-IP</code> header, which Cloudflare sets and clients cannot fake.</li>
     <li>Passwords use PBKDF2-SHA256 at 100,000 iterations (the Workers maximum) with a random per-user salt. The iteration count is stored per user so it can be raised later. Constant-time compare, and a dummy hash for unknown usernames so timing does not reveal who exists. scrypt from the old server is not available on Workers.</li>
     <li>Session token is 32 random bytes in an <code>HttpOnly; SameSite=Strict; Secure</code> cookie (Secure is added automatically on https). Only its sha256 is stored. 7 day expiry. Expired sessions are deleted on each login. Logout deletes the row.</li>
-    <li>Rate limiting is stored in D1: 5 failed logins per username and IP per 5 minutes, and 5 failed invite codes per IP per 5 minutes.</li>
+    <li>Rate limiting is stored in D1: 5 failed logins per username and IP per 5 minutes, and 20 signup attempts per IP per hour. Attempts are counted once the username and password pass validation, so duplicate-name spam is limited as well.</li>
     <li>Non-GET requests with an <code>Origin</code> header must match the site's own host (CSRF defence on top of SameSite).</li>
     <li>Static pages carry a Content-Security-Policy, <code>X-Frame-Options: DENY</code>, <code>nosniff</code> and a same-origin referrer policy, set in <code>worker/public/_headers</code>.</li>
   </ul>
@@ -52,7 +52,7 @@
   <table>
     <tr><th>Route</th><th>Purpose</th></tr>
     <tr><td>GET /api/health</td><td>Open liveness check</td></tr>
-    <tr><td>POST /api/register, /api/login, /api/logout; GET /api/me</td><td>Accounts and session. Register takes <code>username</code>, <code>password</code>, <code>invite</code></td></tr>
+    <tr><td>POST /api/register, /api/login, /api/logout; GET /api/me</td><td>Accounts and session. Register takes <code>username</code> and <code>password</code></td></tr>
     <tr><td>GET /api/users/search?q=</td><td>Partial username search, min 3 chars, max 10, excludes self</td></tr>
     <tr><td>GET /api/friends</td><td>Friends, incoming and outgoing requests</td></tr>
     <tr><td>POST /api/friends/request, /accept, /decline, /remove</td><td>Befriending (cancel uses remove on a pending row)</td></tr>
@@ -73,17 +73,18 @@
   </ul>
 
   <h2>Seeding</h2>
-  <p><code>worker/scripts/seed.mjs</code> creates data only through the public API, so it exercises the real rules. It needs the invite code in the <code>INVITE_CODE</code> environment variable. It registers four bots with random discarded passwords and uploads their eight public photos. They are permanent residents of the database. It is idempotent: existing bots are skipped, demo users are logged into, and posts already present are not repeated. The <code>--demo</code> flag adds four logins with a known public password, friendships and six mixed-visibility posts, for local use only. Never run <code>--demo</code> against the live site.</p>
+  <p><code>worker/scripts/seed.mjs</code> creates data only through the public API, so it exercises the real rules. It registers four bots with random discarded passwords and uploads their eight public photos. They are permanent residents of the database. It is idempotent: existing bots are skipped, demo users are logged into, and posts already present are not repeated. The <code>--demo</code> flag adds four logins with a known public password, friendships and six mixed-visibility posts, for local use only. Never run <code>--demo</code> against the live site.</p>
 
   <h2>Testing</h2>
-  <p><code>npm test</code> (in <code>worker/</code>) applies the migrations to a throwaway local D1 database, starts a local Worker with <code>wrangler dev</code>, and runs 85 checks: accounts, invite code, privacy, friends, profile pages, the per-login demo views and rate limits. It touches nothing on Cloudflare. Deploys happen only after it passes.</p>
+  <p><code>npm test</code> (in <code>worker/</code>) applies the migrations to a throwaway local D1 database, starts a local Worker with <code>wrangler dev</code>, and runs 84 checks: accounts, privacy, friends, profile pages, the per-login demo views, and login and signup rate limits. It touches nothing on Cloudflare. Deploys happen only after it passes.</p>
 
   <h2>Known limits</h2>
   <ul>
     <li>The free plan allows 10 ms of CPU per request. Password hashing is the heaviest step, so login and signup are measured after deploy; if they exceed the limit the options are a paid plan or fewer iterations, decided by the owner.</li>
     <li>The server cannot rotate pixels, so the orientation tag is lost for raw API uploads (the browser path already bakes orientation in).</li>
     <li>Photos in D1 share the database's 5 GB free storage. That is thousands of photos at this size.</li>
-    <li>Not built: password reset, email verification, reporting and blocking, account deletion. Fine for an invite-only demo, required before opening signup to the public.</li>
+    <li>Signup is open to anyone with the link, and the per-IP signup cap is the only abuse protection. Anyone who finds the link can create accounts and fill the free database, so share it only with people you trust.</li>
+    <li>Not built: password reset, email verification, reporting and blocking, account deletion. Fine for a small demo shared by link, required before promoting it widely.</li>
   </ul>
 
   <h2>Files touched</h2>

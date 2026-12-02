@@ -73,19 +73,16 @@
     const pass = el("input", { type: "password", id: "p", autocomplete: isLogin ? "current-password" : "new-password" });
     const err = el("div", { class: "err" });
     const btn = el("button", { class: "primary", type: "submit" }, isLogin ? "Log in" : "Sign up");
-    // Signup needs the shared invite code, so strangers cannot fill the demo up.
-    const invite = isLogin ? null : el("input", { type: "text", id: "i", autocomplete: "off", maxlength: "100" });
     const form = el("form", {},
       el("label", { for: "u" }, "Username"), user,
       el("label", { for: "p" }, isLogin ? "Password" : "Password (at least 8 characters)"), pass,
-      ...(isLogin ? [] : [el("label", { for: "i" }, "Invite code"), invite]),
       err, btn);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       err.textContent = "";
       btn.disabled = true;
       try {
-        me = await api(isLogin ? "/api/login" : "/api/register", { method: "POST", json: { username: user.value, password: pass.value, invite: invite ? invite.value : undefined } });
+        me = await api(isLogin ? "/api/login" : "/api/register", { method: "POST", json: { username: user.value, password: pass.value } });
         go("#/");
       } catch (ex) {
         err.textContent = ex.message;
