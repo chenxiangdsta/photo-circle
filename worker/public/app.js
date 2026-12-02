@@ -273,7 +273,7 @@
   async function friendsView() {
     const results = el("div");
     const lists = el("div");
-    const q = el("input", { type: "text", placeholder: "Search username (3+ letters)", maxlength: "20" });
+    const q = el("input", { type: "text", placeholder: "Search username (3+ letters)", "aria-label": "Search username", maxlength: "20" });
     const err = el("div", { class: "err" });
     const searchForm = el("form", { class: "search" }, q, el("button", { class: "small blue", type: "submit" }, "Search"));
 
@@ -347,10 +347,15 @@
     if (route === "login" || route === "register") return go("#/");
     nav.hidden = false;
     const name = ["friends", "post", "explore"].includes(route) ? route : "home";
-    nav.querySelectorAll("a[data-r]").forEach((a) => a.classList.toggle("on", a.dataset.r === name));
+    nav.querySelectorAll("a[data-r]").forEach((a) => {
+      a.classList.toggle("on", a.dataset.r === name);
+      // screen reader also need to know which page lah, not only colour
+      if (a.dataset.r === name) a.setAttribute("aria-current", "page");
+      else a.removeAttribute("aria-current");
+    });
     try {
       const um = route.match(/^user\/([A-Za-z0-9_]{3,20})$/);
-      if (um) { nav.querySelectorAll("a[data-r]").forEach((a) => a.classList.remove("on")); await profileView(um[1]); return; }
+      if (um) { nav.querySelectorAll("a[data-r]").forEach((a) => { a.classList.remove("on"); a.removeAttribute("aria-current"); }); await profileView(um[1]); return; }
       if (name === "friends") await friendsView();
       else if (name === "post") postView();
       else if (name === "explore") await exploreView();
