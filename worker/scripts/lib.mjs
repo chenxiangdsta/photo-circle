@@ -35,12 +35,47 @@ export function photoForm(bytes, { caption = "hi", visibility, mime = "image/png
   return fd;
 }
 
-/** Smallest thing the server will accept as a PNG (it only checks the signature). */
-export function fakePng(extraBytes = 100) {
-  const sig = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-  const out = new Uint8Array(sig.length + extraBytes);
-  out.set(sig);
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const x of bytes) c = CRC_TABLE[(c ^ x) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/** One PNG chunk: length, type, data, CRC. Server now parses chunks, so fake bytes must be well-formed lah. */
+export function pngChunk(type, data = new Uint8Array(0)) {
+  const out = new Uint8Array(12 + data.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, data.length);
+  for (let i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+  out.set(data, 8);
+  dv.setUint32(8 + data.length, crc32(out.subarray(4, 8 + data.length)));
   return out;
+}
+
+export function concatBytes(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+/** Smallest well-formed PNG (1x1 header, one IDAT padded with extraBytes, IEND). Extra chunks go before IDAT. */
+export function fakePng(extraBytes = 100, extraChunks = []) {
+  const sig = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const ihdr = new Uint8Array(13);
+  new DataView(ihdr.buffer).setUint32(0, 1);
+  new DataView(ihdr.buffer).setUint32(4, 1);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // colour type RGB
+  return concatBytes(sig, pngChunk("IHDR", ihdr), ...extraChunks, pngChunk("IDAT", new Uint8Array(extraBytes)), pngChunk("IEND"));
 }
 
 export function makeChecker() {

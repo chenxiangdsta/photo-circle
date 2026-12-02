@@ -3,6 +3,8 @@
 // Aiyoyo, translate the whole Python server into TypeScript. Same behaviour, same routes,
 // different language. Chu Kang not happy, but boss say go, then go lor.
 
+import { StripError, stripMetadata } from "./strip";
+
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -419,12 +421,20 @@ async function createPost(env: Env, req: Request, me: User): Promise<Response> {
   const buf = await file.arrayBuffer();
   const mime = sniffImage(new Uint8Array(buf));
   if (!mime) throw new ApiError(400, "Only JPEG, PNG or WebP");
+  // Server must strip EXIF/GPS itself. Browser strip can be skipped by curl, cannot trust lah.
+  let clean: Uint8Array;
+  try {
+    clean = stripMetadata(new Uint8Array(buf), mime);
+  } catch (e) {
+    if (e instanceof StripError) throw new ApiError(400, "Cannot read that image, file damaged?");
+    throw e;
+  }
 
   const res = await env.DB.batch([
     env.DB.prepare("INSERT INTO posts (user_id, caption, visibility, mime, created_at) VALUES (?,?,?,?,?)").bind(
       me.id, caption, visibility, mime, now(),
     ),
-    env.DB.prepare("INSERT INTO post_images (post_id, data) VALUES (last_insert_rowid(), ?)").bind(buf),
+    env.DB.prepare("INSERT INTO post_images (post_id, data) VALUES (last_insert_rowid(), ?)").bind(clean.buffer.slice(clean.byteOffset, clean.byteOffset + clean.byteLength)),
   ]);
   return json(200, { id: res[0].meta.last_row_id });
 }
