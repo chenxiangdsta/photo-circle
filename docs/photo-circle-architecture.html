@@ -58,7 +58,7 @@
   <h2>Migration and seeding</h2>
   <ul>
     <li><code>init()</code> adds the <code>visibility</code> column to an existing <code>posts</code> table with default <code>friends</code>, so old databases keep working and old posts stay private.</li>
-    <li><code>seed.py</code> imports <code>server.py</code> for the DB and password hashing, draws six landscape types (sunset, ocean, dunes, starry night, forest mist, aurora) at 512x512 with stdlib only, and writes PNGs to <code>data/uploads/</code>. It is idempotent: existing bots and already-seeded captions are skipped. Bot passwords are random and discarded.</li>
+    <li><code>seed.py</code> imports <code>server.py</code> for the DB and password hashing, draws six landscape types (sunset, ocean, dunes, starry night, forest mist, aurora) at 512x512 with stdlib only, and writes PNGs to <code>data/uploads/</code>. It is idempotent: existing users, friendships and already-seeded captions are skipped. Bot passwords are random and discarded. With <code>--demo</code> it also creates four users with a known public password, three friendship rows (two accepted, one pending) and six posts with mixed visibility, inserted straight into the database through the same <code>server.init()</code> and <code>hash_pw()</code> the app uses.</li>
   </ul>
 
   <h2>Hosting</h2>

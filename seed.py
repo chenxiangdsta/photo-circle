@@ -1,10 +1,14 @@
-"""Seed Photo Circle with 4 bot accounts and 8 landscape photos, all posted to 'everyone'.
+"""Seed Photo Circle with demo content.
+
+  python seed.py          4 bot accounts + 8 public landscape photos (Explore is never empty)
+  python seed.py --demo   the above, PLUS 4 demo logins with friendships, a pending request,
+                          and a mix of friends-only / public posts, to see every feature
 
 Wah lao, now I must be a painter also? Boss never pay me for this one leh.
 Photos are drawn procedurally with stdlib only (no Pillow, no downloads, no internet).
-Safe to run many times: bots that already exist are left alone.
-
-Usage:  python photo-circle/seed.py
+Safe to run many times: anything that already exists is left alone.
+Bots get random unknown passwords (cannot log in). Demo users get a PUBLIC password,
+so only use --demo on a local or throwaway database.
 """
 import math
 import os
@@ -223,37 +227,85 @@ POSTS = [
 ]
 
 
-def main():
-    server.init()
-    con = server.db()
-    now = int(time.time())
-    for name in BOTS:
-        if con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
-            print(f"{name}: already there, skip")
-            continue
-        salt = secrets.token_bytes(16)
-        # random password nobody knows, so bots cannot be logged into. They only post.
-        pw = server.hash_pw(secrets.token_urlsafe(24), salt)
-        con.execute("INSERT INTO users (username, pw_salt, pw_hash, created_at) VALUES (?,?,?,?)",
-                    (name, salt, pw, now))
-        print(f"{name}: created")
+# ---------- demo mode: logins you can actually use, to see every feature ----------
+# These passwords are PUBLIC and for local demo only. Never run --demo on a real deployment.
+DEMO_PASSWORD = "demo-pass-123"
+DEMO_USERS = ["alice_demo", "bob_demo", "carol_demo", "dave_demo"]
+# (requester, addressee, status). Gives each login a different view of the app:
+#   alice_demo: friends with bob, has an INCOMING request from carol
+#   bob_demo:   friends with alice and carol
+#   carol_demo: friends with bob, has a SENT (pending) request to alice
+#   dave_demo:  no relationships at all (a stranger to everyone)
+DEMO_FRIENDSHIPS = [
+    ("alice_demo", "bob_demo", "accepted"),
+    ("bob_demo", "carol_demo", "accepted"),
+    ("carol_demo", "alice_demo", "pending"),
+]
+# (user, scene, seed, caption, visibility, minutes_ago)
+DEMO_POSTS = [
+    ("carol_demo", starry, 21, "Carol: stargazing (friends only)", "friends", 300),
+    ("alice_demo", dunes, 22, "Alice: desert trip (everyone)", "everyone", 260),
+    ("bob_demo", ocean, 23, "Bob: beach day (friends only)", "friends", 200),
+    ("alice_demo", sunset, 24, "Alice: sunset from home (friends only)", "friends", 140),
+    ("carol_demo", aurora, 25, "Carol: northern lights (everyone)", "everyone", 90),
+    ("bob_demo", forest, 26, "Bob: hike (everyone)", "everyone", 30),
+]
+
+
+def uid_of(con, name):
+    return con.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()["id"]
+
+
+def ensure_user(con, name, password=None):
+    """Create user if missing. password None = random unknown one (bots can never log in)."""
+    if con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
+        print(f"{name}: already there, skip")
+        return
+    salt = secrets.token_bytes(16)
+    pw = server.hash_pw(password or secrets.token_urlsafe(24), salt)
+    con.execute("INSERT INTO users (username, pw_salt, pw_hash, created_at) VALUES (?,?,?,?)",
+                (name, salt, pw, int(time.time())))
+    print(f"{name}: created")
+
+
+def ensure_post(con, name, scene, seed, caption, visibility, mins):
+    uid = uid_of(con, name)
+    # skip if this user already has this caption, so re-running dont duplicate
+    if con.execute("SELECT 1 FROM posts WHERE user_id=? AND caption=?", (uid, caption)).fetchone():
+        return
+    print(f"drawing {name}: {caption} ...", flush=True)
+    filename = secrets.token_hex(16) + ".png"
+    with open(os.path.join(server.UPLOADS, filename), "wb") as f:
+        f.write(png_bytes(scene(seed)))
+    con.execute("INSERT INTO posts (user_id, filename, caption, visibility, created_at) VALUES (?,?,?,?,?)",
+                (uid, filename, caption, visibility, int(time.time()) - mins * 60))
     con.commit()
 
+
+def main():
+    demo = "--demo" in sys.argv[1:]
+    server.init()
+    con = server.db()
+    for name in BOTS:
+        ensure_user(con, name)
+    con.commit()
     for name, scene, seed, caption, mins in POSTS:
-        uid = con.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()["id"]
-        # skip if the bot already has this caption, so re-running dont duplicate
-        if con.execute("SELECT 1 FROM posts WHERE user_id=? AND caption=?", (uid, caption)).fetchone():
-            continue
-        print(f"drawing {name}: {caption} ...", flush=True)
-        data = png_bytes(scene(seed))
-        filename = secrets.token_hex(16) + ".png"
-        with open(os.path.join(server.UPLOADS, filename), "wb") as f:
-            f.write(data)
-        con.execute("INSERT INTO posts (user_id, filename, caption, visibility, created_at) VALUES (?,?,?,?,?)",
-                    (uid, filename, caption, "everyone", now - mins * 60))
+        ensure_post(con, name, scene, seed, caption, "everyone", mins)
+
+    if demo:
+        for name in DEMO_USERS:
+            ensure_user(con, name, DEMO_PASSWORD)
         con.commit()
+        for req, addr, status in DEMO_FRIENDSHIPS:
+            con.execute("INSERT OR IGNORE INTO friendships VALUES (?,?,?,?)",
+                        (uid_of(con, req), uid_of(con, addr), status, int(time.time())))
+        con.commit()
+        for row in DEMO_POSTS:
+            ensure_post(con, *row)
+        print(f"\nDemo logins (password for all: {DEMO_PASSWORD}): " + ", ".join(DEMO_USERS))
     con.close()
-    print("Done lah. Register an account and open Explore to see them.")
+    print("Done lah. Open Explore to see the bots' public photos." if not demo
+          else "Done lah. Log in as each demo user (use separate browser windows) and compare Home, Explore and Friends.")
 
 
 if __name__ == "__main__":
