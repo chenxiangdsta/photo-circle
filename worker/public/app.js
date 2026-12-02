@@ -30,7 +30,10 @@
     try { data = await res.json(); } catch (_) { /* image or empty, fine */ }
     if (!res.ok) {
       if (res.status === 401 && me) { me = null; go("#/login"); }
-      throw new Error(data.error || "Something wrong lah");
+      // Aiyo, attach the status la, otherwise how the views know 404 or 500? Network fail has no status one.
+      const e = new Error(data.error || "Something wrong lah");
+      e.status = res.status;
+      throw e;
     }
     return data;
   }
@@ -119,9 +122,21 @@
     return card;
   }
 
+  // Inline error state for a failed first load. Toast gone after 2.5s then page blank, siao ah?
+  // 404 = nothing to retry, just say not found. Anything else (offline, 500) = Try again button.
+  function errorState(ex, retry, notFoundMsg) {
+    if (ex.status === 404 && notFoundMsg) {
+      return el("div", { class: "empty" }, el("p", {}, notFoundMsg),
+        el("p", {}, el("a", { href: "#/", style: "color:#0095f6" }, "Back to home")));
+    }
+    return el("div", { class: "empty" },
+      el("p", { class: "err" }, "Couldn't load this one lah. " + (ex.message || "")),
+      el("button", { class: "small blue", type: "button", onclick: retry }, "Try again"));
+  }
+
   // One view for both Home (own + friends) and Explore (public posts by others).
   // headerFn(firstResponse) optionally builds a header above the list (used by profile pages).
-  async function feedView(endpoint, emptyNode, headerFn) {
+  async function feedView(endpoint, emptyNode, headerFn, notFoundMsg) {
     const list = el("div");
     const top = el("div");
     const moreBtn = el("button", { class: "small", type: "button" }, "Load more");
@@ -139,8 +154,17 @@
       moreBtn.hidden = !d.more;
       if (!list.children.length) list.append(emptyNode());
     }
-    moreBtn.addEventListener("click", () => load().catch((e) => toast(e.message)));
-    await load();
+    moreBtn.addEventListener("click", () => load().catch((e) => toast(e.message))); // fail here = toast only, old posts stay
+    // First page: show inline error + retry instead of blank page. Wah so much work for one blank page.
+    async function firstLoad() {
+      list.replaceChildren(); // clear the old error box first, else it sit there beside the posts
+      try { await load(); }
+      catch (ex) {
+        if (ex.status === 401) return; // api() already sending to login, don't paint over
+        list.replaceChildren(errorState(ex, firstLoad, notFoundMsg));
+      }
+    }
+    await firstLoad();
   }
 
   const homeView = () => feedView("/api/feed", () => el("div", { class: "empty" },
@@ -172,7 +196,7 @@
         el("div", {}, el("div", { class: "pname" }, u.username), el("div", { class: "muted" }, "Showing " + sees), el("div", { style: "margin-top:6px" }, action)));
     };
     return feedView("/api/profile/" + encodeURIComponent(name), () => el("div", { class: "empty" },
-      el("p", {}, "No posts you can see yet.")), header);
+      el("p", {}, "No posts you can see yet.")), header, "User not found.");
   }
 
   const exploreView = () => feedView("/api/explore", () => el("div", { class: "empty" },
@@ -300,7 +324,14 @@
     searchForm.addEventListener("submit", (e) => { e.preventDefault(); search(); });
 
     app.replaceChildren(el("h2", { style: "margin-top:0" }, "Find people"), searchForm, err, results, lists);
-    await refresh();
+    async function firstRefresh() {
+      try { await refresh(); }
+      catch (ex) {
+        if (ex.status === 401) return; // going to login already
+        lists.replaceChildren(errorState(ex, firstRefresh));
+      }
+    }
+    await firstRefresh();
   }
 
   // ---------- router ----------
