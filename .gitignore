@@ -1,0 +1,4 @@
+# Runtime data: accounts, password hashes, uploaded images. Never commit.
+data/
+__pycache__/
+*.pyc

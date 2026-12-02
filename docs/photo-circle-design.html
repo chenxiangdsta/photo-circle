@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Circle: design plan</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <nav><a href="photo-circle-architecture.html">Architecture plan</a></nav>
+  <h1>Photo Circle: design plan</h1>
+  <p class="lede">A private, friends-only photo sharing app with an Instagram-style dark look. What the user sees and can do.</p>
+
+  <h2>Product</h2>
+  <p>Users register, log in, and post one photo at a time. Each photo has a privacy setting chosen by its poster: <strong>Friends</strong> (only the poster and their accepted friends) or <strong>Everyone</strong> (any logged-in user). Logged-out visitors never see any image, public or not, even by guessing an image URL.</p>
+
+  <h2>Look</h2>
+  <ul>
+    <li>Dark theme, original branding (no Instagram name or logo).</li>
+    <li>Centered single-column feed about 470px wide. Each card: colored letter avatar, username, square-cropped image, caption, relative time.</li>
+    <li>Top nav: Home, Explore, Friends, Post, Logout. Works at phone width.</li>
+    <li>Every card has a small badge, Friends or Everyone, so the poster and viewers can see the setting.</li>
+  </ul>
+
+  <h2>Accounts</h2>
+  <ul>
+    <li>Register and log in with username and password. Username is 3 to 20 characters: letters, numbers, underscore, unique case-insensitively. Password is at least 8 characters.</li>
+    <li>No profile photos. The avatar is a generated colored initial, so there is only one upload surface.</li>
+    <li>Not logged in: only the login and register screen is reachable.</li>
+  </ul>
+
+  <h2>Friends</h2>
+  <ul>
+    <li>Search by partial username, minimum 3 characters, at most 10 results. Partial search was chosen for friendliness; the minimum length and result cap limit account enumeration.</li>
+    <li>Request and accept: A sends a request, B accepts or declines, and friendship is mutual. A can cancel a pending request. Either side can unfriend.</li>
+    <li>Friends screen has three lists: incoming requests, sent requests, current friends.</li>
+    <li>Unfriending removes access immediately in both directions.</li>
+  </ul>
+
+  <h2>Posting and privacy</h2>
+  <ul>
+    <li>Logged-in users only. One image (JPEG, PNG or WebP, up to 5 MB), an optional caption up to 300 characters, and a privacy choice.</li>
+    <li>Privacy is two radio buttons on the Post form: <strong>Friends</strong> (default, so going public is always a deliberate click) and <strong>Everyone</strong>. It is set at posting time and cannot be edited afterwards; to change it, delete and repost.</li>
+    <li>Authors can delete their own posts. Nobody else can.</li>
+  </ul>
+
+  <h2>Feeds</h2>
+  <ul>
+    <li><strong>Home:</strong> your own posts plus all of your friends' posts (both privacy levels), newest first.</li>
+    <li><strong>Explore:</strong> every <em>Everyone</em> post by other people, newest first, whether or not you are friends. Friends-only posts never appear here.</li>
+    <li>Both feeds load 10 per page with a Load more button.</li>
+  </ul>
+
+  <h2>Profile pages</h2>
+  <ul>
+    <li>Every username (on feed cards, captions, friend lists and search results) links to that person's page at <code>#/user/&lt;username&gt;</code>.</li>
+    <li>The page has a header (avatar, username, "Showing all posts" or "Showing public posts only") followed by a feed of that person's posts only, as full cards in the same style as Home, newest first, 10 per page.</li>
+    <li>What you see depends on your relationship: a non-friend sees only their <em>Everyone</em> posts; a friend, or the person themselves, sees all of them.</li>
+    <li>The header button follows the relationship: Add friend, Cancel request, Accept request, Unfriend, or "This is you". A feed of full cards was chosen over a thumbnail grid because it reuses the existing card and needs no extra post-detail screen.</li>
+  </ul>
+
+  <h2>Demo content</h2>
+  <p>Running <code>python photo-circle/seed.py</code> creates four bot accounts (<code>sunny_sam</code>, <code>ocean_olly</code>, <code>night_owl_nia</code>, <code>pine_paula</code>) with two landscape photos each, all set to Everyone, so Explore is never empty. Bots have unknown random passwords and cannot be logged into. The photos are drawn procedurally, so no downloads or internet are needed.</p>
+
+  <h2>Out of scope</h2>
+  <p>Likes, comments, stories, thumbnail grids, avatars, password reset, editing a post's privacy after posting.</p>
+
+  <h2>Files touched</h2>
+  <ul>
+    <li><code>photo-circle/static/index.html</code>, <code>style.css</code>, <code>app.js</code></li>
+    <li><code>photo-circle/seed.py</code></li>
+  </ul>
+</main>
+</body>
+</html>

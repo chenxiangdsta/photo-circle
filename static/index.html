@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Circle</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="nav" hidden>
+  <div class="bar">
+    <a class="brand" href="#/">Photo Circle</a>
+    <nav>
+      <a href="#/" data-r="home" title="Home">Home</a>
+      <a href="#/explore" data-r="explore" title="Explore">Explore</a>
+      <a href="#/friends" data-r="friends" title="Friends">Friends</a>
+      <a href="#/post" data-r="post" title="Post">Post</a>
+      <button id="logout" type="button">Logout</button>
+    </nav>
+  </div>
+</header>
+<main id="app"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,15 @@
+/* Shared wiki stylesheet. Plain static, no build. */
+:root{--bg:#10131a;--fg:#e8eaf2;--mut:#9099b0;--line:#2a3040;--acc:#8aa4ff;--panel:#181c26}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}
+main{max-width:760px;margin:0 auto;padding:24px 16px 64px}
+nav{font-size:14px;margin-bottom:16px}
+a{color:var(--acc)}
+h1{font-size:28px;margin:0 0 4px}
+h2{font-size:20px;margin:32px 0 8px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.lede{color:var(--mut);margin:0 0 16px}
+code{background:var(--panel);padding:1px 5px;border-radius:4px;font-size:.9em}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left;vertical-align:top}
+th{background:var(--panel)}
+ul{padding-left:20px}

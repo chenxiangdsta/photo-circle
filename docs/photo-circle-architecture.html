@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Circle: architecture plan</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <nav><a href="photo-circle-design.html">Design plan</a></nav>
+  <h1>Photo Circle: architecture plan</h1>
+  <p class="lede">Code structure, data, security and hosting.</p>
+
+  <h2>Structure</h2>
+  <p>Self-contained folder <code>photo-circle/</code>. One Python standard-library server, <code>server.py</code> (<code>http.server</code>, <code>sqlite3</code>, <code>hashlib.scrypt</code>), no pip or npm, no build step, no CDN scripts. The frontend is static HTML, CSS and JS in <code>static/</code> and talks to a JSON API. Runtime data lives in <code>data/</code> (SQLite file and <code>uploads/</code>), which is never served statically.</p>
+  <p>Server-only: real authentication and friends-only visibility cannot be enforced in the browser, so a pure static app was rejected.</p>
+
+  <h2>Data model (SQLite)</h2>
+  <table>
+    <tr><th>Table</th><th>Columns</th></tr>
+    <tr><td>users</td><td>id, username (unique, nocase), pw_salt, pw_hash, created_at</td></tr>
+    <tr><td>sessions</td><td>token_hash (sha256 of cookie token), user_id, expires_at</td></tr>
+    <tr><td>friendships</td><td>requester_id, addressee_id, status (<code>pending</code> or <code>accepted</code>), unique per unordered pair</td></tr>
+    <tr><td>posts</td><td>id, user_id, filename (random hex plus extension), caption, visibility (<code>friends</code> default, or <code>everyone</code>), created_at</td></tr>
+  </table>
+
+  <h2>Auth</h2>
+  <ul>
+    <li>Passwords hashed with scrypt and a random per-user salt, compared in constant time.</li>
+    <li>Session token is 32 random bytes in an <code>HttpOnly; SameSite=Strict</code> cookie. Only its sha256 is stored. 7 day expiry. Logout deletes the row.</li>
+    <li>Login attempts limited per username and client IP (5 failures per 5 minutes, in memory).</li>
+    <li>State-changing requests require <code>Content-Type: application/json</code> or multipart plus a same-origin <code>Origin</code> header check, as CSRF defence on top of SameSite.</li>
+  </ul>
+
+  <h2>API</h2>
+  <table>
+    <tr><th>Route</th><th>Purpose</th></tr>
+    <tr><td>POST /api/register, /api/login, /api/logout; GET /api/me</td><td>Accounts and session</td></tr>
+    <tr><td>GET /api/users/search?q=</td><td>Partial username search, min 3 chars, max 10, excludes self</td></tr>
+    <tr><td>GET /api/friends</td><td>Friends, incoming and outgoing requests</td></tr>
+    <tr><td>POST /api/friends/request, /accept, /decline, /remove</td><td>Befriending (cancel uses remove on a pending row)</td></tr>
+    <tr><td>GET /api/feed?before=</td><td>Own plus friends' posts (any visibility), newest first, 10 per page</td></tr>
+    <tr><td>GET /api/explore?before=</td><td>Posts with visibility <code>everyone</code> by other users, newest first, 10 per page</td></tr>
+    <tr><td>GET /api/profile/{username}?before=</td><td>Returns <code>user</code> (id, username, relation: <code>self</code>, <code>friend</code>, <code>none</code>, <code>sent</code> or <code>incoming</code>) plus that user's posts only, newest first, 10 per page. Self or friend gets all posts; anyone else gets only <code>everyone</code> posts. 404 for an unknown user, 401 when logged out</td></tr>
+    <tr><td>POST /api/posts</td><td>Multipart upload (<code>image</code>, <code>caption</code>, <code>visibility</code>), logged in only. Any visibility value other than the two allowed ones is rejected with 400; a missing value defaults to <code>friends</code></td></tr>
+    <tr><td>DELETE /api/posts/{id}</td><td>Author only</td></tr>
+    <tr><td>GET /img/{id}</td><td>Image bytes, only if the viewer is logged in and (post is <code>everyone</code>, or viewer is the author, or viewer is an accepted friend of the author)</td></tr>
+  </table>
+
+  <h2>Image handling</h2>
+  <ul>
+    <li>Type decided by file signature (JPEG, PNG, WebP), never by the extension the client sent. Max 5 MB.</li>
+    <li>Saved under a random filename in <code>data/uploads/</code>. Served only via <code>/img/{id}</code>, which checks the session and the post's visibility and friendship on every request, so unfriending takes effect at once. Image requests without a session always get 401, so <em>Everyone</em> never means anonymous. Responses carry <code>X-Content-Type-Options: nosniff</code> and <code>Cache-Control: private</code>.</li>
+    <li>Square crop is done in CSS (<code>object-fit: cover</code>), not by re-encoding.</li>
+  </ul>
+
+  <h2>Migration and seeding</h2>
+  <ul>
+    <li><code>init()</code> adds the <code>visibility</code> column to an existing <code>posts</code> table with default <code>friends</code>, so old databases keep working and old posts stay private.</li>
+    <li><code>seed.py</code> imports <code>server.py</code> for the DB and password hashing, draws six landscape types (sunset, ocean, dunes, starry night, forest mist, aurora) at 512x512 with stdlib only, and writes PNGs to <code>data/uploads/</code>. It is idempotent: existing bots and already-seeded captions are skipped. Bot passwords are random and discarded.</li>
+  </ul>
+
+  <h2>Hosting</h2>
+  <p>Local only: <code>python server.py</code> serves on port 5175 bound to 127.0.0.1. <code>.claude/launch.json</code> has a <code>photo-circle</code> entry. Cookies are not marked Secure because it runs over local http; put it behind https before any real deployment.</p>
+
+  <h2>Files touched</h2>
+  <ul>
+    <li><code>photo-circle/server.py</code></li>
+    <li><code>photo-circle/seed.py</code></li>
+    <li><code>photo-circle/static/index.html</code>, <code>style.css</code>, <code>app.js</code></li>
+    <li><code>.claude/launch.json</code></li>
+  </ul>
+</main>
+</body>
+</html>
