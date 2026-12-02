@@ -54,8 +54,10 @@ function keepJpegSegment(b: Uint8Array, marker: number, payloadAt: number, paylo
   if (marker === 0xe0) return startsWithAscii(b, payloadAt, payloadLen, "JFIF\0"); // JFXX thumbnails dropped
   if (marker === 0xe2) return startsWithAscii(b, payloadAt, payloadLen, "ICC_PROFILE\0"); // MPF etc dropped
   if (marker === 0xee) return startsWithAscii(b, payloadAt, payloadLen, "Adobe"); // colour transform flag, needed
-  if ((marker >= 0xe1 && marker <= 0xef) || marker === 0xfe) return false; // EXIF/XMP APP1, IPTC APP13, COM, rest
-  return true; // DQT, DHT, SOFn, DRI, SOS... real image structure
+  // Real whitelist: only markers that are image structure. Everything else (APP1 EXIF/XMP, APP13 IPTC,
+  // other APPn, COM, JPGn 0xF0-0xFD, reserved markers) gets dropped. Aiyoh, so many markers.
+  if (marker >= 0xc0 && marker <= 0xcf) return marker !== 0xc8; // SOF0-15, DHT (c4), DAC (cc); c8 is reserved JPG
+  return marker === 0xdb || marker === 0xda || marker === 0xdd || marker === 0xdc; // DQT, SOS, DRI, DNL
 }
 
 function stripJpeg(b: Uint8Array): Uint8Array {

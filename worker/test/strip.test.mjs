@@ -103,8 +103,31 @@ check("jpeg: JFIF kept", has(out, "JFIF"), true);
 check("jpeg: scan data kept", has(out, PIXELS), true);
 check("jpeg: trailing junk gone", has(out, "TRAILER"), false);
 
+// JPEG with JPGn (0xFC) and reserved-marker segments hiding secrets, plus two progressive scans
+const SCAN1 = "SCAN-ONE-KEEP", SCAN2 = "SCAN-TWO-KEEP";
+const progressive = concatBytes(
+  Uint8Array.of(0xff, 0xd8),
+  jseg(0xfc, ascii(`jpgn ${SECRET}`)),
+  jseg(0xf0, ascii(`jpg0 ${SECRET}`)),
+  jseg(0xc8, ascii(`reserved ${SECRET}`)),
+  jseg(0xdb, new Uint8Array(65)),
+  jseg(0xc2, Uint8Array.of(8, 0, 1, 0, 1, 1, 1, 0x11, 0)), // SOF2 = progressive
+  jseg(0xc4, new Uint8Array(17)), // DHT
+  jseg(0xda, Uint8Array.of(1, 1, 0, 0, 0, 0)),
+  ascii(SCAN1),
+  jseg(0xfc, ascii(`mid ${SECRET}`)),
+  jseg(0xc4, new Uint8Array(17)),
+  jseg(0xda, Uint8Array.of(1, 1, 0, 1, 63, 0)),
+  ascii(SCAN2),
+  Uint8Array.of(0xff, 0xd9),
+);
+out = await roundTrip("progressive jpeg", progressive, "image/jpeg", "prog.jpg");
+check("progressive jpeg: no secret in JPGn/reserved segments", has(out, SECRET), false);
+check("progressive jpeg: both scans kept", has(out, SCAN1) && has(out, SCAN2), true);
+check("progressive jpeg: SOF2 kept", out.some((v, i) => v === 0xff && out[i + 1] === 0xc2), true);
+
 // ---- PNG ----
-out = await roundTrip("png", fakePngWithMeta(), "image/png", "p.png");
+out =await roundTrip("png", fakePngWithMeta(), "image/png", "p.png");
 check("png: no secret", has(out, SECRET), false);
 for (const t of ["eXIf", "tEXt", "iTXt", "zTXt", "tIME"]) check(`png: no ${t} chunk`, has(out, t), false);
 check("png: ICC chunk kept", has(out, "iCCP") && has(out, ICC), true);
