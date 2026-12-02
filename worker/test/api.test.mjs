@@ -41,7 +41,7 @@ check("oversize image rejected", (await a.req("POST", "/api/posts", { form: phot
 check("caption too long", (await a.req("POST", "/api/posts", { form: photoForm(png(), { caption: "x".repeat(301) }) })).status, 400);
 check("a sees own img", (await a.req("GET", `/img/${pid}`)).status, 200);
 const img = await a.req("GET", `/img/${pid}`);
-check("img bytes round-trip", img.data.length, 8 + 100);
+check("img bytes round-trip", img.data.length, png().length);
 check("img content-type from bytes", img.headers.get("content-type"), "image/png");
 check("b cannot see img", (await b.req("GET", `/img/${pid}`)).status, 404);
 check("b feed empty", (await b.req("GET", "/api/feed")).data.posts.length, 0);
@@ -109,5 +109,39 @@ check("friend can load friends-only img", (await c.req("GET", `/img/${priv}`)).s
 await a2.req("POST", "/api/friends/remove", { json: { user_id: uidC } });
 check("after unfriend public only again", (await c.req("GET", `/api/profile/${an}`)).data.posts.length, 1);
 check("after unfriend friends-only img blocked", (await c.req("GET", `/img/${priv}`)).status, 404);
+
+// ---- image route edge cases ----
+check("img: nonexistent id 404", (await c.req("GET", "/img/99999999")).status, 404);
+check("img: non-numeric id 404", (await c.req("GET", "/img/abc")).status, 404);
+check("img: owner can always load friends-only", (await a2.req("GET", `/img/${priv}`)).status, 200);
+check("img: stranger (non-friend) loads everyone post", (await b.req("GET", `/img/${pub}`)).status, 200);
+
+// ---- paging + cursor: visibility must hold on EVERY page, not just the first ----
+for (const path of ["/api/feed", "/api/explore", `/api/profile/${an}`]) {
+  check(`bad cursor 400 (${path})`, (await c.req("GET", `${path}?before=abc`)).status, 400);
+  check(`negative cursor 400 (${path})`, (await c.req("GET", `${path}?before=-1`)).status, 400);
+  check(`fractional cursor 400 (${path})`, (await c.req("GET", `${path}?before=1.5`)).status, 400);
+  check(`cursor 0 means first page (${path})`, (await c.req("GET", `${path}?before=0`)).status, 200);
+}
+const manyPub = [];
+for (let i = 0; i < 10; i++) {
+  manyPub.push((await a2.req("POST", "/api/posts", { form: photoForm(png(), { caption: "p" + i, visibility: "everyone" }) })).data.id);
+}
+const allPub = [pub, ...manyPub].sort((x, y) => y - x); // newest first, 11 public posts
+for (const [label, path] of [["explore", "/api/explore"], ["profile", `/api/profile/${an}`]]) {
+  const p1 = (await c.req("GET", path)).data;
+  check(`${label}: page 1 has 10, more=true`, [p1.posts.length, p1.more], [10, true]);
+  const p2 = (await c.req("GET", `${path}?before=${p1.posts[9].id}`)).data;
+  check(`${label}: page 2 has the last 1, more=false`, [p2.posts.length, p2.more], [1, false]);
+  const ids = [...p1.posts, ...p2.posts].map((p) => p.id);
+  check(`${label}: paging returns each public post once, newest first`, ids, allPub);
+  check(`${label}: no friends-only post on any page`, ids.includes(priv) || ids.includes(dflt), false);
+}
+check("owner feed pages: 13 posts, 10 then 3", await (async () => {
+  const p1 = (await a2.req("GET", "/api/feed")).data;
+  const p2 = (await a2.req("GET", `/api/feed?before=${p1.posts[9].id}`)).data;
+  return [p1.posts.length, p1.more, p2.posts.length, p2.more];
+})(), [10, true, 3, false]);
+check("stranger feed still empty after all that", (await c.req("GET", "/api/feed")).data.posts.length, 0);
 
 done();
