@@ -10,7 +10,7 @@ Live demo: https://photo-circle.photo-circle-worker.workers.dev (signup needs th
 - Friends: search by partial username (3+ chars), send a request, the other side accepts or declines. Mutual. Unfriending takes effect immediately.
 - Each post is `friends` (author and accepted friends) or `everyone` (any logged-in user). Default is `friends`.
 - Feeds: Home (own + friends' posts), Explore (public posts by others), and a profile page per user (that user's posts only, filtered by the viewer's relationship).
-- The browser resizes photos to 1600 px and re-encodes them before upload, which removes EXIF metadata (GPS location, camera info).
+- The browser resizes photos to 1600 px and re-encodes them before upload, which removes EXIF metadata (GPS location, camera info). The server also strips metadata from every upload (JPEG EXIF/XMP/IPTC/comments, PNG eXIf/text/time chunks, WebP EXIF/XMP) before storing it, so direct API uploads are cleaned too. The ICC colour profile is kept; the EXIF orientation tag is removed with the rest of EXIF.
 
 Design and architecture details are in `docs/`.
 
@@ -82,14 +82,14 @@ Migrations are additive, so redeploying never touches existing data, including t
 - `worker/src/index.ts`: the whole backend. Highest-value areas:
   - Visibility rules: `feed`, `explore`, `profile` and `serveImage` must agree. A `friends` post must never reach a non-friend by any route, including `/img/{id}`.
   - Auth: PBKDF2 hashing, session cookie, rate limiting stored in D1, Origin check on non-GET requests, invite code handling.
-  - Upload handling: type decided by file signature, 1.5 MB limit, blob storage in D1.
+  - Upload handling: type decided by file signature, 1.5 MB limit, metadata stripped (`worker/src/strip.ts`), blob storage in D1.
   - Authorization on delete (author only) and friend actions.
 - `worker/public/app.js`: user-supplied text must only be rendered via `textContent` (no `innerHTML`), plus the client-side resize and EXIF strip.
 - `worker/migrations/0001_init.sql`: schema and indexes.
 
 ## Known limitations (deliberate)
 
-- Metadata stripping happens in the browser, so the server cannot verify it.
+- The server strips metadata but cannot rotate pixels, so a raw API upload that relies on the EXIF orientation tag may display sideways (the browser path bakes orientation in before upload).
 - The free plan allows 10 ms of CPU per request. Password hashing is the heaviest step, so it is measured after deploy.
 - A post's privacy cannot be edited after posting (delete and repost).
 - Not built: password reset, email verification, reporting and blocking, account deletion. Fine for an invite-only demo, required before opening signup to the public.

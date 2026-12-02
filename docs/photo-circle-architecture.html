@@ -67,8 +67,8 @@
 
   <h2>Image handling</h2>
   <ul>
-    <li><strong>Browser side:</strong> the Post form redraws the photo on a canvas, resizes it to at most 1600 px, and re-encodes it as JPEG. This strips EXIF metadata such as GPS location and keeps files small, stepping quality down until the result fits under 1.4 MB. The server cannot verify the stripping happened, which is acceptable for a small trusted demo group.</li>
-    <li><strong>Server side:</strong> the type is decided from the file signature (JPEG, PNG, WebP), never from what the client claims. Maximum 1.5 MB. Stored in <code>post_images</code>.</li>
+    <li><strong>Browser side:</strong> the Post form redraws the photo on a canvas, resizes it to at most 1600 px, and re-encodes it as JPEG. This strips EXIF metadata such as GPS location and keeps files small, stepping quality down until the result fits under 1.4 MB. This is a convenience; the server does not rely on it.</li>
+    <li><strong>Server side:</strong> the type is decided from the file signature (JPEG, PNG, WebP), never from what the client claims. Maximum 1.5 MB. Metadata is then stripped on the server by a dependency-free whitelist stripper (<code>worker/src/strip.ts</code>): JPEG keeps only structural segments plus JFIF, ICC and Adobe; PNG keeps only rendering chunks (no eXIf, text or tIME); WebP drops EXIF and XMP and clears the matching VP8X flags. Bytes after the image end are dropped, and malformed files get a 400. ICC profiles are kept; the EXIF orientation tag is dropped with the rest of EXIF, so a raw API upload that depends on it may display sideways. Stored in <code>post_images</code>.</li>
     <li><strong>Serving:</strong> only via <code>/img/{id}</code>, which checks the session, the post's visibility and friendship on every request, so unfriending takes effect at once. Missing and forbidden both return 404. Responses carry <code>nosniff</code> and <code>Cache-Control: private</code>. Image requests without a session always get 401, so <em>Everyone</em> never means anonymous.</li>
   </ul>
 
@@ -81,7 +81,7 @@
   <h2>Known limits</h2>
   <ul>
     <li>The free plan allows 10 ms of CPU per request. Password hashing is the heaviest step, so login and signup are measured after deploy; if they exceed the limit the options are a paid plan or fewer iterations, decided by the owner.</li>
-    <li>Metadata stripping is done in the browser and cannot be enforced by the server.</li>
+    <li>The server cannot rotate pixels, so the orientation tag is lost for raw API uploads (the browser path already bakes orientation in).</li>
     <li>Photos in D1 share the database's 5 GB free storage. That is thousands of photos at this size.</li>
     <li>Not built: password reset, email verification, reporting and blocking, account deletion. Fine for an invite-only demo, required before opening signup to the public.</li>
   </ul>
