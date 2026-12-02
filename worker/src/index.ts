@@ -6,7 +6,6 @@
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
-  INVITE_CODE?: string; // secret, set with `wrangler secret put INVITE_CODE`
 }
 
 const MAX_IMAGE = 1_500_000; // bytes. D1 caps a value at 2 MB, keep some room.
@@ -17,6 +16,8 @@ const PBKDF2_ITER = 100_000; // Workers WebCrypto max. Do not raise, it will thr
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
 const FAIL_LIMIT = 5;
 const FAIL_WINDOW = 300; // seconds
+const SIGNUP_LIMIT = 20; // signup attempts per IP per hour. Open signup, so stop one script filling the free DB.
+const SIGNUP_WINDOW = 3600;
 const MAX_CURSOR = Number.MAX_SAFE_INTEGER;
 
 class ApiError extends Error {
@@ -115,13 +116,13 @@ async function bodyJson(req: Request): Promise<Record<string, unknown>> {
 type User = { id: number; username: string };
 
 // ---------- rate limiting (stored in D1, so it survives restarts) ----------
-async function tooMany(env: Env, key: string): Promise<boolean> {
+async function tooMany(env: Env, key: string, limit = FAIL_LIMIT, window = FAIL_WINDOW): Promise<boolean> {
   const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key=? AND at>?")
-    .bind(key, now() - FAIL_WINDOW)
+    .bind(key, now() - window)
     .first<{ n: number }>();
-  return (r?.n ?? 0) >= FAIL_LIMIT;
+  return (r?.n ?? 0) >= limit;
 }
-async function noteFail(env: Env, key: string): Promise<void> {
+async function noteAttempt(env: Env, key: string): Promise<void> {
   await env.DB.batch([
     env.DB.prepare("INSERT INTO login_attempts (key, at) VALUES (?,?)").bind(key, now()),
     env.DB.prepare("DELETE FROM login_attempts WHERE at<?").bind(now() - 3600), // tidy old rows
@@ -170,23 +171,16 @@ async function startSession(env: Env, req: Request, userId: number): Promise<[st
 // ---------- accounts ----------
 async function register(env: Env, req: Request): Promise<Response> {
   const data = await bodyJson(req);
-  const ipKey = "inv|" + clientIp(req);
-  if (await tooMany(env, ipKey)) throw new ApiError(429, "Too many tries. Wait 5 minutes lah.");
-
-  const expected = env.INVITE_CODE;
-  if (!expected) throw new ApiError(403, "Signup is closed");
-  const invite = String(data.invite ?? "");
-  // hash both so lengths match and compare is constant time
-  if (!timingEq(await sha256hex(invite), await sha256hex(expected))) {
-    await noteFail(env, ipKey);
-    throw new ApiError(403, "Wrong invite code");
-  }
+  // Anyone with the link can sign up, so cap attempts per IP. Cloudflare sets CF-Connecting-IP, clients cannot fake it.
+  const ipKey = "signup|" + clientIp(req);
+  if (await tooMany(env, ipKey, SIGNUP_LIMIT, SIGNUP_WINDOW)) throw new ApiError(429, "Too many signups from here. Try again in an hour.");
 
   const username = String(data.username ?? "").trim();
   const password = String(data.password ?? "");
   if (!USERNAME_RE.test(username)) throw new ApiError(400, "Username: 3-20 letters, numbers or underscore");
   if (password.length < 8 || password.length > 200) throw new ApiError(400, "Password at least 8 characters");
 
+  await noteAttempt(env, ipKey); // counts every valid-looking attempt, so duplicate-name spam is limited too
   const salt = randomHex(16);
   const hash = await hashPassword(password, salt, PBKDF2_ITER);
   let id: number;
@@ -217,7 +211,7 @@ async function login(env: Env, req: Request): Promise<Response> {
   // hash even if user missing, so response time dont reveal who exists
   const attempt = await hashPassword(password, row?.pw_salt ?? "00".repeat(16), row?.pw_iter ?? PBKDF2_ITER);
   if (!row || !timingEq(attempt, row.pw_hash)) {
-    await noteFail(env, key);
+    await noteAttempt(env, key);
     throw new ApiError(401, "Wrong username or password");
   }
   await clearFails(env, key);

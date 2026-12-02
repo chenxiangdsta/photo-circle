@@ -1,27 +1,24 @@
-// API checks: auth, invite code, friends, privacy, profile pages. Run via `npm test`.
+// API checks: auth, friends, privacy, profile pages. Run via `npm test`.
 // Ported from the old Python test script, so behaviour must stay identical.
 import { Client, fakePng, makeChecker, photoForm } from "../scripts/lib.mjs";
 
 const BASE = process.env.BASE;
-const INVITE = process.env.INVITE_CODE;
 const { check, done } = makeChecker();
 const sfx = Math.random().toString(16).slice(2, 8);
 const an = "alice_" + sfx, bn = "bob_" + sfx, cn = "carol_" + sfx;
 const PW = "password1";
 
-const reg = (c, username, invite = INVITE, password = PW) => c.req("POST", "/api/register", { json: { username, password, invite } });
+const reg = (c, username, password = PW) => c.req("POST", "/api/register", { json: { username, password } });
 const png = (extra) => fakePng(extra);
 const a = new Client(BASE), b = new Client(BASE), c = new Client(BASE), anon = new Client(BASE);
 
-// ---- accounts and invite code ----
+// ---- accounts ----
 check("register a", (await reg(a, an)).status, 200);
 check("register b", (await reg(b, bn)).status, 200);
 check("register c", (await reg(c, cn)).status, 200);
 check("dup username (case-insensitive)", (await reg(new Client(BASE), an.toUpperCase())).status, 409);
-check("short pw", (await reg(new Client(BASE), "zzzz" + sfx, INVITE, "short")).status, 400);
+check("short pw", (await reg(new Client(BASE), "zzzz" + sfx, "short")).status, 400);
 check("bad username chars", (await reg(new Client(BASE), "no spaces!")).status, 400);
-check("wrong invite code", (await reg(new Client(BASE), "x1_" + sfx, "nope")).status, 403);
-check("missing invite code", (await reg(new Client(BASE), "x2_" + sfx, null)).status, 403);
 check("wrong login", (await new Client(BASE).req("POST", "/api/login", { json: { username: an, password: "nope12345" } })).status, 401);
 const li = await new Client(BASE).req("POST", "/api/login", { json: { username: an, password: PW } });
 check("login ok", li.status, 200);

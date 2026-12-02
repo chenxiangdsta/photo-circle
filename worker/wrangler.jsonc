@@ -17,6 +17,4 @@
       "migrations_dir": "migrations"
     }
   ]
-  // Secret (set by the owner, never committed):  npx wrangler secret put INVITE_CODE
-  // Local dev value goes in .dev.vars (gitignored).
 }

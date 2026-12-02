@@ -10,15 +10,14 @@ const wrangler = join(root, "node_modules", "wrangler", "bin", "wrangler.js");
 const state = join(root, ".wrangler", "test-state");
 const PORT = 8799;
 const BASE = `http://127.0.0.1:${PORT}`;
-const INVITE = "test-invite-code";
-const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", BASE, INVITE_CODE: INVITE };
+const env = { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false", BASE };
 
 rmSync(state, { recursive: true, force: true }); // fresh database every run
 console.log("Applying migrations to a fresh local database...");
 execFileSync(process.execPath, [wrangler, "d1", "migrations", "apply", "DB", "--local", "--persist-to", state], { cwd: root, env, stdio: "inherit" });
 
 console.log("Starting local Worker...");
-const dev = spawn(process.execPath, [wrangler, "dev", "--local", "--port", String(PORT), "--persist-to", state, "--var", `INVITE_CODE:${INVITE}`], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+const dev = spawn(process.execPath, [wrangler, "dev", "--local", "--port", String(PORT), "--persist-to", state], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";
 dev.stdout.on("data", (d) => (log += d));
 dev.stderr.on("data", (d) => (log += d));
