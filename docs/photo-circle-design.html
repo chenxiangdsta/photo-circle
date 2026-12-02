@@ -42,7 +42,7 @@
   <h2>Posting and privacy</h2>
   <ul>
     <li>Logged-in users only. One image (JPEG, PNG or WebP), an optional caption up to 300 characters, and a privacy choice.</li>
-    <li>Before upload, the browser redraws the photo and resizes it to at most 1600 px on its long side, saving it as a JPEG. This removes hidden metadata such as GPS location and camera details, and keeps every stored photo under the 1.5 MB limit. The page says so on the Post form. Photos over 25 MB are refused before processing.</li>
+    <li>Before upload, the browser redraws the photo and resizes it to at most 1600 px on its long side, saving it as a JPEG. This removes hidden metadata such as GPS location and camera details, and keeps every stored photo under the 1.5 MB limit. The page says so on the Post form. The server strips metadata again on every upload, so a hand-made upload cannot carry location data either. Photos over 25 MB are refused before processing.</li>
     <li>Privacy is two radio buttons on the Post form: <strong>Friends</strong> (default, so going public is always a deliberate click) and <strong>Everyone</strong>. It is set at posting time and cannot be edited afterwards; to change it, delete and repost.</li>
     <li>Authors can delete their own posts. Nobody else can.</li>
   </ul>
