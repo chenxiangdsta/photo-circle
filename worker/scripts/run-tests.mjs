@@ -40,9 +40,11 @@ async function waitUp() {
 
 const steps = [
   ["API checks", ["test/api.test.mjs"]],
+  ["Metadata stripping", ["test/strip.test.mjs"]],
   ["Seed bots + demo users", ["scripts/seed.mjs", "--demo", "--base", BASE]],
   ["Demo user views", ["test/demo.test.mjs"]],
-  ["Rate limits (last)", ["test/ratelimit.test.mjs"]],
+  ["Rate limits", ["test/ratelimit.test.mjs"]],
+  ["Per-IP login limit (last)", ["test/ratelimit-ip.test.mjs"]],
 ];
 
 let failed = false;

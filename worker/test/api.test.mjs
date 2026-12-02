@@ -44,7 +44,7 @@ check("oversize image rejected", (await a.req("POST", "/api/posts", { form: phot
 check("caption too long", (await a.req("POST", "/api/posts", { form: photoForm(png(), { caption: "x".repeat(301) }) })).status, 400);
 check("a sees own img", (await a.req("GET", `/img/${pid}`)).status, 200);
 const img = await a.req("GET", `/img/${pid}`);
-check("img bytes round-trip", img.data.length, 8 + 100);
+check("img bytes round-trip", img.data.length, png().length);
 check("img content-type from bytes", img.headers.get("content-type"), "image/png");
 check("b cannot see img", (await b.req("GET", `/img/${pid}`)).status, 404);
 check("b feed empty", (await b.req("GET", "/api/feed")).data.posts.length, 0);

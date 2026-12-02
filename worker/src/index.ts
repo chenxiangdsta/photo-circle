@@ -3,6 +3,9 @@
 // Aiyoyo, translate the whole Python server into TypeScript. Same behaviour, same routes,
 // different language. Chu Kang not happy, but boss say go, then go lor.
 
+import { FAIL_WINDOW, IP_LOGIN_LIMIT, clearFails, loginKeys, noteFail, tooMany, usernameOk } from "./ratelimit";
+import { StripError, stripMetadata } from "./strip";
+
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
@@ -23,8 +26,6 @@ const USERNAME_PATTERN = `[A-Za-z0-9_]{${USERNAME_MIN},${USERNAME_MAX}}`; // als
 const USERNAME_RE = new RegExp(`^${USERNAME_PATTERN}$`);
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 200;
-const FAIL_LIMIT = 5;
-const FAIL_WINDOW = 300; // seconds
 // Message must follow FAIL_WINDOW, no more hard-coded "5 minutes" lah.
 const TOO_MANY_MSG = `Too many tries. Wait ${FAIL_WINDOW / 60} minutes lah.`;
 const MAX_CURSOR = Number.MAX_SAFE_INTEGER;
@@ -124,23 +125,6 @@ async function bodyJson(req: Request): Promise<Record<string, unknown>> {
 
 type User = { id: number; username: string };
 
-// ---------- rate limiting (stored in D1, so it survives restarts) ----------
-async function tooMany(env: Env, key: string): Promise<boolean> {
-  const r = await env.DB.prepare("SELECT COUNT(*) AS n FROM login_attempts WHERE key=? AND at>?")
-    .bind(key, now() - FAIL_WINDOW)
-    .first<{ n: number }>();
-  return (r?.n ?? 0) >= FAIL_LIMIT;
-}
-async function noteFail(env: Env, key: string): Promise<void> {
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO login_attempts (key, at) VALUES (?,?)").bind(key, now()),
-    env.DB.prepare("DELETE FROM login_attempts WHERE at<?").bind(now() - 3600), // tidy old rows
-  ]);
-}
-async function clearFails(env: Env, key: string): Promise<void> {
-  await env.DB.prepare("DELETE FROM login_attempts WHERE key=?").bind(key).run();
-}
-
 // ---------- sessions ----------
 async function currentUser(env: Env, req: Request): Promise<User | null> {
   const token = getCookie(req, "sid");
@@ -181,14 +165,14 @@ async function startSession(env: Env, req: Request, userId: number): Promise<[st
 async function register(env: Env, req: Request): Promise<Response> {
   const data = await bodyJson(req);
   const ipKey = "inv|" + clientIp(req);
-  if (await tooMany(env, ipKey)) throw new ApiError(429, TOO_MANY_MSG);
+  if (await tooMany(env.DB, ipKey)) throw new ApiError(429, TOO_MANY_MSG);
 
   const expected = env.INVITE_CODE;
   if (!expected) throw new ApiError(403, "Signup is closed");
   const invite = String(data.invite ?? "");
   // hash both so lengths match and compare is constant time
   if (!timingEq(await sha256hex(invite), await sha256hex(expected))) {
-    await noteFail(env, ipKey);
+    await noteFail(env.DB, ipKey);
     throw new ApiError(403, "Wrong invite code");
   }
 
@@ -218,8 +202,11 @@ async function login(env: Env, req: Request): Promise<Response> {
   const data = await bodyJson(req);
   const username = String(data.username ?? "").trim();
   const password = String(data.password ?? "");
-  const key = "login|" + username.toLowerCase() + "|" + clientIp(req);
-  if (await tooMany(env, key)) throw new ApiError(429, TOO_MANY_MSG);
+  // Real usernames are max 20 chars. Longer = garbage, bounce it before touching DB or hashing.
+  if (!usernameOk(username)) throw new ApiError(401, "Wrong username or password");
+  const keys = loginKeys(username, clientIp(req));
+  if ((await tooMany(env.DB, keys.user)) || (await tooMany(env.DB, keys.ip, IP_LOGIN_LIMIT)))
+    throw new ApiError(429, TOO_MANY_MSG);
 
   const row = await env.DB.prepare("SELECT id, username, pw_salt, pw_hash, pw_iter FROM users WHERE username=?")
     .bind(username)
@@ -227,10 +214,11 @@ async function login(env: Env, req: Request): Promise<Response> {
   // hash even if user missing, so response time dont reveal who exists
   const attempt = await hashPassword(password, row?.pw_salt ?? DUMMY_SALT, row?.pw_iter ?? PBKDF2_ITER);
   if (!row || !timingEq(attempt, row.pw_hash)) {
-    await noteFail(env, key);
+    await noteFail(env.DB, keys.user, keys.ip);
     throw new ApiError(401, "Wrong username or password");
   }
-  await clearFails(env, key);
+  // Only clear the per-user key. Per-IP stays, else attacker logs into own account to reset it lor.
+  await clearFails(env.DB, keys.user);
   return json(200, { id: row.id, username: row.username }, [await startSession(env, req, row.id)]);
 }
 
@@ -430,12 +418,20 @@ async function createPost(env: Env, req: Request, me: User): Promise<Response> {
   const buf = await file.arrayBuffer();
   const mime = sniffImage(new Uint8Array(buf));
   if (!mime) throw new ApiError(400, "Only JPEG, PNG or WebP");
+  // Server must strip EXIF/GPS itself. Browser strip can be skipped by curl, cannot trust lah.
+  let clean: Uint8Array;
+  try {
+    clean = stripMetadata(new Uint8Array(buf), mime);
+  } catch (e) {
+    if (e instanceof StripError) throw new ApiError(400, "Cannot read that image, file damaged?");
+    throw e;
+  }
 
   const res = await env.DB.batch([
     env.DB.prepare("INSERT INTO posts (user_id, caption, visibility, mime, created_at) VALUES (?,?,?,?,?)").bind(
       me.id, caption, visibility, mime, now(),
     ),
-    env.DB.prepare("INSERT INTO post_images (post_id, data) VALUES (last_insert_rowid(), ?)").bind(buf),
+    env.DB.prepare("INSERT INTO post_images (post_id, data) VALUES (last_insert_rowid(), ?)").bind(clean.buffer.slice(clean.byteOffset, clean.byteOffset + clean.byteLength)),
   ]);
   return json(200, { id: res[0].meta.last_row_id });
 }
