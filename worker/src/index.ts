@@ -3,7 +3,7 @@
 // Aiyoyo, translate the whole Python server into TypeScript. Same behaviour, same routes,
 // different language. Chu Kang not happy, but boss say go, then go lor.
 
-import { IP_LOGIN_LIMIT, clearFails, loginKeys, noteFail, tooMany, usernameOk } from "./ratelimit";
+import { FAIL_WINDOW, IP_LOGIN_LIMIT, clearFails, loginKeys, noteFail, tooMany, usernameOk } from "./ratelimit";
 import { StripError, stripMetadata } from "./strip";
 
 export interface Env {
@@ -15,9 +15,19 @@ export interface Env {
 const MAX_IMAGE = 1_500_000; // bytes. D1 caps a value at 2 MB, keep some room.
 const MAX_BODY = MAX_IMAGE + 100_000; // multipart overhead
 const PAGE = 10;
-const SESSION_SECONDS = 7 * 86400;
+const DAY_SECONDS = 86400;
+const SESSION_SECONDS = 7 * DAY_SECONDS;
 const PBKDF2_ITER = 100_000; // Workers WebCrypto max. Do not raise, it will throw.
-const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+const SALT_BYTES = 16;
+const DUMMY_SALT = "00".repeat(SALT_BYTES); // for hashing when user missing, same length as a real salt
+const USERNAME_MIN = 3;
+const USERNAME_MAX = 20;
+const USERNAME_PATTERN = `[A-Za-z0-9_]{${USERNAME_MIN},${USERNAME_MAX}}`; // also used by the profile route
+const USERNAME_RE = new RegExp(`^${USERNAME_PATTERN}$`);
+const PASSWORD_MIN = 8;
+const PASSWORD_MAX = 200;
+// Message must follow FAIL_WINDOW, no more hard-coded "5 minutes" lah.
+const TOO_MANY_MSG = `Too many tries. Wait ${FAIL_WINDOW / 60} minutes lah.`;
 const MAX_CURSOR = Number.MAX_SAFE_INTEGER;
 
 class ApiError extends Error {
@@ -155,7 +165,7 @@ async function startSession(env: Env, req: Request, userId: number): Promise<[st
 async function register(env: Env, req: Request): Promise<Response> {
   const data = await bodyJson(req);
   const ipKey = "inv|" + clientIp(req);
-  if (await tooMany(env.DB, ipKey)) throw new ApiError(429, "Too many tries. Wait 5 minutes lah.");
+  if (await tooMany(env.DB, ipKey)) throw new ApiError(429, TOO_MANY_MSG);
 
   const expected = env.INVITE_CODE;
   if (!expected) throw new ApiError(403, "Signup is closed");
@@ -168,10 +178,10 @@ async function register(env: Env, req: Request): Promise<Response> {
 
   const username = String(data.username ?? "").trim();
   const password = String(data.password ?? "");
-  if (!USERNAME_RE.test(username)) throw new ApiError(400, "Username: 3-20 letters, numbers or underscore");
-  if (password.length < 8 || password.length > 200) throw new ApiError(400, "Password at least 8 characters");
+  if (!USERNAME_RE.test(username)) throw new ApiError(400, `Username: ${USERNAME_MIN}-${USERNAME_MAX} letters, numbers or underscore`);
+  if (password.length < PASSWORD_MIN || password.length > PASSWORD_MAX) throw new ApiError(400, `Password at least ${PASSWORD_MIN} characters`);
 
-  const salt = randomHex(16);
+  const salt = randomHex(SALT_BYTES);
   const hash = await hashPassword(password, salt, PBKDF2_ITER);
   let id: number;
   try {
@@ -196,13 +206,13 @@ async function login(env: Env, req: Request): Promise<Response> {
   if (!usernameOk(username)) throw new ApiError(401, "Wrong username or password");
   const keys = loginKeys(username, clientIp(req));
   if ((await tooMany(env.DB, keys.user)) || (await tooMany(env.DB, keys.ip, IP_LOGIN_LIMIT)))
-    throw new ApiError(429, "Too many tries. Wait 5 minutes lah.");
+    throw new ApiError(429, TOO_MANY_MSG);
 
   const row = await env.DB.prepare("SELECT id, username, pw_salt, pw_hash, pw_iter FROM users WHERE username=?")
     .bind(username)
     .first<{ id: number; username: string; pw_salt: string; pw_hash: string; pw_iter: number }>();
   // hash even if user missing, so response time dont reveal who exists
-  const attempt = await hashPassword(password, row?.pw_salt ?? "00".repeat(16), row?.pw_iter ?? PBKDF2_ITER);
+  const attempt = await hashPassword(password, row?.pw_salt ?? DUMMY_SALT, row?.pw_iter ?? PBKDF2_ITER);
   if (!row || !timingEq(attempt, row.pw_hash)) {
     await noteFail(env.DB, keys.user, keys.ip);
     throw new ApiError(401, "Wrong username or password");
@@ -343,29 +353,38 @@ function cursor(url: URL): number {
 
 const POST_COLS = "p.id, p.user_id, p.caption, p.visibility, p.created_at, u.username";
 
-function page(rows: PostRow[]): Response {
-  return json(200, { posts: rows.slice(0, PAGE).map(postJson), more: rows.length > PAGE });
+// Fetch one page of posts. Caller supplies ONLY the visibility WHERE clause (starts after
+// "p.id<?" so cursor is always applied) and its binds. Visibility stays in each caller so
+// can see at a glance who is allowed to see what. Aiyo, one extra row fetched to know "more".
+async function pagePosts(env: Env, url: URL, visibilitySql: string, binds: unknown[]): Promise<PostRow[]> {
+  const { results } = await env.DB.prepare(
+    `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id<? AND ${visibilitySql} ORDER BY p.id DESC LIMIT ?`,
+  )
+    .bind(cursor(url), ...binds, PAGE + 1)
+    .all<PostRow>();
+  return results;
+}
+
+function pageBody(rows: PostRow[]) {
+  return { posts: rows.slice(0, PAGE).map(postJson), more: rows.length > PAGE };
 }
 
 async function feed(env: Env, me: User, url: URL): Promise<Response> {
   // Home = my own posts + friends' posts. Friends see EVERYTHING of friends (both levels).
   const uid = me.id;
-  const { results } = await env.DB.prepare(
-    `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id<? AND (p.user_id=? OR p.user_id IN (SELECT CASE WHEN requester_id=? THEN addressee_id ELSE requester_id END FROM friendships WHERE status='accepted' AND (requester_id=? OR addressee_id=?))) ORDER BY p.id DESC LIMIT ?`,
-  )
-    .bind(cursor(url), uid, uid, uid, uid, PAGE + 1)
-    .all<PostRow>();
-  return page(results);
+  const rows = await pagePosts(
+    env,
+    url,
+    "(p.user_id=? OR p.user_id IN (SELECT CASE WHEN requester_id=? THEN addressee_id ELSE requester_id END FROM friendships WHERE status='accepted' AND (requester_id=? OR addressee_id=?)))",
+    [uid, uid, uid, uid],
+  );
+  return json(200, pageBody(rows));
 }
 
 async function explore(env: Env, me: User, url: URL): Promise<Response> {
   // Explore = every 'everyone' post by other people. Logged-in users only.
-  const { results } = await env.DB.prepare(
-    `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id<? AND p.visibility='everyone' AND p.user_id<>? ORDER BY p.id DESC LIMIT ?`,
-  )
-    .bind(cursor(url), me.id, PAGE + 1)
-    .all<PostRow>();
-  return page(results);
+  const rows = await pagePosts(env, url, "p.visibility='everyone' AND p.user_id<>?", [me.id]);
+  return json(200, pageBody(rows));
 }
 
 async function profile(env: Env, me: User, name: string, url: URL): Promise<Response> {
@@ -376,16 +395,8 @@ async function profile(env: Env, me: User, name: string, url: URL): Promise<Resp
   const isMe = target.id === me.id;
   const rel = isMe ? "self" : await relation(env, me.id, target.id);
   const full = isMe || rel === "friend";
-  const sql =
-    `SELECT ${POST_COLS} FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id<? AND p.user_id=? ` +
-    (full ? "" : "AND p.visibility='everyone' ") +
-    "ORDER BY p.id DESC LIMIT ?";
-  const { results } = await env.DB.prepare(sql).bind(cursor(url), target.id, PAGE + 1).all<PostRow>();
-  return json(200, {
-    user: { id: target.id, username: target.username, relation: rel },
-    posts: results.slice(0, PAGE).map(postJson),
-    more: results.length > PAGE,
-  });
+  const rows = await pagePosts(env, url, "p.user_id=?" + (full ? "" : " AND p.visibility='everyone'"), [target.id]);
+  return json(200, { user: { id: target.id, username: target.username, relation: rel }, ...pageBody(rows) });
 }
 
 async function createPost(env: Env, req: Request, me: User): Promise<Response> {
@@ -483,12 +494,11 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (method === "GET" && path === "/api/users/search") return searchUsers(env, me, url);
   if (method === "GET" && path === "/api/friends") return listFriends(env, me);
   if (method === "POST" && path === "/api/friends/request") return friendRequest(env, req, me);
-  if (method === "POST" && /^\/api\/friends\/(accept|decline|remove)$/.test(path)) {
-    return friendChange(env, req, me, path.split("/").pop()!);
-  }
+  const friendAction = /^\/api\/friends\/(accept|decline|remove)$/.exec(path)?.[1];
+  if (method === "POST" && friendAction) return friendChange(env, req, me, friendAction);
   if (method === "GET" && path === "/api/feed") return feed(env, me, url);
   if (method === "GET" && path === "/api/explore") return explore(env, me, url);
-  let m = path.match(/^\/api\/profile\/([A-Za-z0-9_]{3,20})$/);
+  let m = path.match(new RegExp(`^/api/profile/(${USERNAME_PATTERN})$`));
   if (method === "GET" && m) return profile(env, me, m[1], url);
   if (method === "POST" && path === "/api/posts") return createPost(env, req, me);
   m = path.match(/^\/api\/posts\/(\d+)$/);
