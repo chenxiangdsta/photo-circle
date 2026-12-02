@@ -26,6 +26,7 @@
   <h2>Accounts</h2>
   <ul>
     <li>Register and log in with username and password. Username is 3 to 20 characters: letters, numbers, underscore, unique case-insensitively. Password is at least 8 characters.</li>
+    <li>Signup also requires an <strong>invite code</strong>, one shared code the owner gives to the people they want to let in. The live site is a demo for about 10 testers on a public address, so the code stops strangers from signing up and filling it. Logging in does not need the code. If the owner has not set a code, signup is closed.</li>
     <li>No profile photos. The avatar is a generated colored initial, so there is only one upload surface.</li>
     <li>Not logged in: only the login and register screen is reachable.</li>
   </ul>
@@ -40,7 +41,8 @@
 
   <h2>Posting and privacy</h2>
   <ul>
-    <li>Logged-in users only. One image (JPEG, PNG or WebP, up to 5 MB), an optional caption up to 300 characters, and a privacy choice.</li>
+    <li>Logged-in users only. One image (JPEG, PNG or WebP), an optional caption up to 300 characters, and a privacy choice.</li>
+    <li>Before upload, the browser redraws the photo and resizes it to at most 1600 px on its long side, saving it as a JPEG. This removes hidden metadata such as GPS location and camera details, and keeps every stored photo under the 1.5 MB limit. The page says so on the Post form. Photos over 25 MB are refused before processing.</li>
     <li>Privacy is two radio buttons on the Post form: <strong>Friends</strong> (default, so going public is always a deliberate click) and <strong>Everyone</strong>. It is set at posting time and cannot be edited afterwards; to change it, delete and repost.</li>
     <li>Authors can delete their own posts. Nobody else can.</li>
   </ul>
@@ -61,16 +63,16 @@
   </ul>
 
   <h2>Demo content</h2>
-  <p>Running <code>python photo-circle/seed.py</code> creates four bot accounts (<code>sunny_sam</code>, <code>ocean_olly</code>, <code>night_owl_nia</code>, <code>pine_paula</code>) with two landscape photos each, all set to Everyone, so Explore is never empty. Bots have unknown random passwords and cannot be logged into. The photos are drawn procedurally, so no downloads or internet are needed.</p>
-  <p>Adding <code>--demo</code> also creates four usable logins (<code>alice_demo</code>, <code>bob_demo</code>, <code>carol_demo</code>, <code>dave_demo</code>, password <code>demo-pass-123</code>) so a reviewer can see every feature. Alice and Bob are friends, Bob and Carol are friends, Carol has a pending request to Alice, and Dave has no relationships. Six posts mix both privacy levels. Each login therefore sees a different Home feed, Friends page and set of profile contents. The password is public by design, so this mode is for local or throwaway databases only.</p>
+  <p>The seed script (<code>worker/scripts/seed.mjs</code>) creates four bot accounts (<code>sunny_sam</code>, <code>ocean_olly</code>, <code>night_owl_nia</code>, <code>pine_paula</code>) with two landscape photos each, all set to Everyone, so Explore is never empty. Bots have random passwords that are thrown away, so nobody can log in as them. They are permanent: they live in the database, redeploying the app never removes them, and re-running the script skips anything that already exists. The photos were drawn procedurally ahead of time and are committed to the repo.</p>
+  <p>Adding <code>--demo</code> also creates four usable logins (<code>alice_demo</code>, <code>bob_demo</code>, <code>carol_demo</code>, <code>dave_demo</code>, password <code>demo-pass-123</code>) so a reviewer can see every feature. Alice and Bob are friends, Bob and Carol are friends, Carol has a pending request to Alice, and Dave has no relationships. Six posts mix both privacy levels. Each login therefore sees a different Home feed, Friends page and set of profile contents. The password is public by design, so the demo logins exist on local databases only and are never created on the live site.</p>
 
   <h2>Out of scope</h2>
   <p>Likes, comments, stories, thumbnail grids, avatars, password reset, editing a post's privacy after posting.</p>
 
   <h2>Files touched</h2>
   <ul>
-    <li><code>photo-circle/static/index.html</code>, <code>style.css</code>, <code>app.js</code></li>
-    <li><code>photo-circle/seed.py</code></li>
+    <li><code>photo-circle/worker/public/index.html</code>, <code>style.css</code>, <code>app.js</code>, <code>_headers</code></li>
+    <li><code>photo-circle/worker/scripts/seed.mjs</code>, <code>photo-circle/worker/seed-assets/</code>, <code>photo-circle/tools/make_demo_images.py</code></li>
   </ul>
 </main>
 </body>

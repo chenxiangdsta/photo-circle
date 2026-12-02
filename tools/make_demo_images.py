@@ -1,26 +1,18 @@
-"""Seed Photo Circle with demo content.
+"""Draw the demo photos and write the manifest the seed script uploads.
 
-  python seed.py          4 bot accounts + 8 public landscape photos (Explore is never empty)
-  python seed.py --demo   the above, PLUS 4 demo logins with friendships, a pending request,
-                          and a mix of friends-only / public posts, to see every feature
-
-Wah lao, now I must be a painter also? Boss never pay me for this one leh.
-Photos are drawn procedurally with stdlib only (no Pillow, no downloads, no internet).
-Safe to run many times: anything that already exists is left alone.
-Bots get random unknown passwords (cannot log in). Demo users get a PUBLIC password,
-so only use --demo on a local or throwaway database.
+Aiyo, still must paint pictures. Pure stdlib, no Pillow, no internet.
+Output: worker/seed-assets/*.png and worker/seed-assets/manifest.json
+Run:    python tools/make_demo_images.py
+The generated files are committed, so you only re-run this if you change the scenes.
 """
 import math
 import os
 import random
-import secrets
 import struct
 import sys
-import time
+import json
 import zlib
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import server  # reuse the real DB setup + password hashing, dont reinvent
 
 SIZE = 512
 
@@ -213,99 +205,60 @@ def aurora(seed):
     return render(sky, extras, layers)
 
 
-# username, then (scene, seed, caption, minutes_ago). Interleaved so Explore looks natural.
+
+# ---------- what to draw, and who posts it ----------
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "worker", "seed-assets")
+
 BOTS = ["sunny_sam", "ocean_olly", "night_owl_nia", "pine_paula"]
-POSTS = [
-    ("pine_paula", forest, 2, "Misty morning on the ridge", 600),
-    ("sunny_sam", dunes, 5, "Golden hour on the dunes", 540),
-    ("night_owl_nia", starry, 1, "Clear skies and a crescent moon", 470),
-    ("ocean_olly", ocean, 3, "Sun going down over the water", 400),
-    ("sunny_sam", sunset, 4, "Purple skies tonight", 330),
-    ("pine_paula", forest, 9, "Lost in the pines", 240),
-    ("night_owl_nia", aurora, 6, "Chasing the northern lights", 150),
-    ("ocean_olly", ocean, 8, "Calm evening, no wind", 60),
+# (user, scene, seed, caption). Bot posts are all public. Order = posting order.
+BOT_POSTS = [
+    ("pine_paula", forest, 2, "Misty morning on the ridge"),
+    ("sunny_sam", dunes, 5, "Golden hour on the dunes"),
+    ("night_owl_nia", starry, 1, "Clear skies and a crescent moon"),
+    ("ocean_olly", ocean, 3, "Sun going down over the water"),
+    ("sunny_sam", sunset, 4, "Purple skies tonight"),
+    ("pine_paula", forest, 9, "Lost in the pines"),
+    ("night_owl_nia", aurora, 6, "Chasing the northern lights"),
+    ("ocean_olly", ocean, 8, "Calm evening, no wind"),
 ]
-
-
-# ---------- demo mode: logins you can actually use, to see every feature ----------
-# These passwords are PUBLIC and for local demo only. Never run --demo on a real deployment.
-DEMO_PASSWORD = "demo-pass-123"
 DEMO_USERS = ["alice_demo", "bob_demo", "carol_demo", "dave_demo"]
-# (requester, addressee, status). Gives each login a different view of the app:
-#   alice_demo: friends with bob, has an INCOMING request from carol
-#   bob_demo:   friends with alice and carol
-#   carol_demo: friends with bob, has a SENT (pending) request to alice
-#   dave_demo:  no relationships at all (a stranger to everyone)
+DEMO_PASSWORD = "demo-pass-123"  # PUBLIC on purpose. Demo logins exist on local databases only.
+# requester, addressee, status
 DEMO_FRIENDSHIPS = [
-    ("alice_demo", "bob_demo", "accepted"),
-    ("bob_demo", "carol_demo", "accepted"),
-    ("carol_demo", "alice_demo", "pending"),
+    ["alice_demo", "bob_demo", "accepted"],
+    ["bob_demo", "carol_demo", "accepted"],
+    ["carol_demo", "alice_demo", "pending"],
 ]
-# (user, scene, seed, caption, visibility, minutes_ago)
+# (user, scene, seed, caption, visibility)
 DEMO_POSTS = [
-    ("carol_demo", starry, 21, "Carol: stargazing (friends only)", "friends", 300),
-    ("alice_demo", dunes, 22, "Alice: desert trip (everyone)", "everyone", 260),
-    ("bob_demo", ocean, 23, "Bob: beach day (friends only)", "friends", 200),
-    ("alice_demo", sunset, 24, "Alice: sunset from home (friends only)", "friends", 140),
-    ("carol_demo", aurora, 25, "Carol: northern lights (everyone)", "everyone", 90),
-    ("bob_demo", forest, 26, "Bob: hike (everyone)", "everyone", 30),
+    ("carol_demo", starry, 21, "Carol: stargazing (friends only)", "friends"),
+    ("alice_demo", dunes, 22, "Alice: desert trip (everyone)", "everyone"),
+    ("bob_demo", ocean, 23, "Bob: beach day (friends only)", "friends"),
+    ("alice_demo", sunset, 24, "Alice: sunset from home (friends only)", "friends"),
+    ("carol_demo", aurora, 25, "Carol: northern lights (everyone)", "everyone"),
+    ("bob_demo", forest, 26, "Bob: hike (everyone)", "everyone"),
 ]
 
 
-def uid_of(con, name):
-    return con.execute("SELECT id FROM users WHERE username=?", (name,)).fetchone()["id"]
-
-
-def ensure_user(con, name, password=None):
-    """Create user if missing. password None = random unknown one (bots can never log in)."""
-    if con.execute("SELECT 1 FROM users WHERE username=?", (name,)).fetchone():
-        print(f"{name}: already there, skip")
-        return
-    salt = secrets.token_bytes(16)
-    pw = server.hash_pw(password or secrets.token_urlsafe(24), salt)
-    con.execute("INSERT INTO users (username, pw_salt, pw_hash, created_at) VALUES (?,?,?,?)",
-                (name, salt, pw, int(time.time())))
-    print(f"{name}: created")
-
-
-def ensure_post(con, name, scene, seed, caption, visibility, mins):
-    uid = uid_of(con, name)
-    # skip if this user already has this caption, so re-running dont duplicate
-    if con.execute("SELECT 1 FROM posts WHERE user_id=? AND caption=?", (uid, caption)).fetchone():
-        return
-    print(f"drawing {name}: {caption} ...", flush=True)
-    filename = secrets.token_hex(16) + ".png"
-    with open(os.path.join(server.UPLOADS, filename), "wb") as f:
+def draw(user, scene, seed, n):
+    name = f"{user}-{n}.png"
+    print(f"drawing {name} ...", flush=True)
+    with open(os.path.join(OUT, name), "wb") as f:
         f.write(png_bytes(scene(seed)))
-    con.execute("INSERT INTO posts (user_id, filename, caption, visibility, created_at) VALUES (?,?,?,?,?)",
-                (uid, filename, caption, visibility, int(time.time()) - mins * 60))
-    con.commit()
+    return name
 
 
 def main():
-    demo = "--demo" in sys.argv[1:]
-    server.init()
-    con = server.db()
-    for name in BOTS:
-        ensure_user(con, name)
-    con.commit()
-    for name, scene, seed, caption, mins in POSTS:
-        ensure_post(con, name, scene, seed, caption, "everyone", mins)
-
-    if demo:
-        for name in DEMO_USERS:
-            ensure_user(con, name, DEMO_PASSWORD)
-        con.commit()
-        for req, addr, status in DEMO_FRIENDSHIPS:
-            con.execute("INSERT OR IGNORE INTO friendships VALUES (?,?,?,?)",
-                        (uid_of(con, req), uid_of(con, addr), status, int(time.time())))
-        con.commit()
-        for row in DEMO_POSTS:
-            ensure_post(con, *row)
-        print(f"\nDemo logins (password for all: {DEMO_PASSWORD}): " + ", ".join(DEMO_USERS))
-    con.close()
-    print("Done lah. Open Explore to see the bots' public photos." if not demo
-          else "Done lah. Log in as each demo user (use separate browser windows) and compare Home, Explore and Friends.")
+    os.makedirs(OUT, exist_ok=True)
+    manifest = {"bots": BOTS, "botPosts": [], "demoUsers": DEMO_USERS, "demoPassword": DEMO_PASSWORD,
+                "demoFriendships": DEMO_FRIENDSHIPS, "demoPosts": []}
+    for i, (user, scene, seed, caption) in enumerate(BOT_POSTS, 1):
+        manifest["botPosts"].append({"user": user, "file": draw(user, scene, seed, i), "caption": caption})
+    for i, (user, scene, seed, caption, vis) in enumerate(DEMO_POSTS, 1):
+        manifest["demoPosts"].append({"user": user, "file": draw(user, scene, seed, i), "caption": caption, "visibility": vis})
+    with open(os.path.join(OUT, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump(manifest, f, indent=2)
+    print("Done lah.")
 
 
 if __name__ == "__main__":

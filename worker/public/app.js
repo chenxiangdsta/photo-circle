@@ -70,16 +70,19 @@
     const pass = el("input", { type: "password", id: "p", autocomplete: isLogin ? "current-password" : "new-password" });
     const err = el("div", { class: "err" });
     const btn = el("button", { class: "primary", type: "submit" }, isLogin ? "Log in" : "Sign up");
+    // Signup needs the shared invite code, so strangers cannot fill the demo up.
+    const invite = isLogin ? null : el("input", { type: "text", id: "i", autocomplete: "off", maxlength: "100" });
     const form = el("form", {},
       el("label", { for: "u" }, "Username"), user,
       el("label", { for: "p" }, isLogin ? "Password" : "Password (at least 8 characters)"), pass,
+      ...(isLogin ? [] : [el("label", { for: "i" }, "Invite code"), invite]),
       err, btn);
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       err.textContent = "";
       btn.disabled = true;
       try {
-        me = await api(isLogin ? "/api/login" : "/api/register", { method: "POST", json: { username: user.value, password: pass.value } });
+        me = await api(isLogin ? "/api/login" : "/api/register", { method: "POST", json: { username: user.value, password: pass.value, invite: invite ? invite.value : undefined } });
         go("#/");
       } catch (ex) {
         err.textContent = ex.message;
@@ -175,6 +178,28 @@
   const exploreView = () => feedView("/api/explore", () => el("div", { class: "empty" },
     el("p", {}, "No public photos from other people yet.")));
 
+  const MAX_UPLOAD = 1_400_000; // server limit is 1.5 MB, leave a bit of room
+
+  // Resize to max 1600 px on the long side and re-encode as JPEG. Re-encoding drops EXIF metadata.
+  async function shrink(file) {
+    let bmp;
+    try { bmp = await createImageBitmap(file); } // also applies the photo's rotation
+    catch (_) { throw new Error("Couldn't read that photo. Try a JPEG or PNG."); }
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const w = Math.max(1, Math.round(bmp.width * scale)), h = Math.max(1, Math.round(bmp.height * scale));
+    const c = document.createElement("canvas");
+    c.width = w; c.height = h;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // white behind transparent PNGs
+    ctx.drawImage(bmp, 0, 0, w, h);
+    if (bmp.close) bmp.close();
+    for (const q of [0.85, 0.7, 0.55, 0.4]) {
+      const blob = await new Promise((r) => c.toBlob(r, "image/jpeg", q));
+      if (blob && blob.size <= MAX_UPLOAD) return blob;
+    }
+    throw new Error("Photo is still too big after shrinking. Try another one.");
+  }
+
   function postView() {
     const file = el("input", { type: "file", id: "f", accept: "image/jpeg,image/png,image/webp" });
     const prev = el("img", { class: "preview", alt: "Preview" });
@@ -194,7 +219,7 @@
     const choice = el("div", { class: "choice" },
       radio("friends", "Friends", "Only you and your friends", true),
       radio("everyone", "Everyone", "Any logged-in user", false));
-    const form = el("form", {}, el("label", { for: "f" }, "Photo (JPEG, PNG or WebP, max 5 MB)"), file, prev,
+    const form = el("form", {}, el("label", { for: "f" }, "Photo (JPEG, PNG or WebP). Resized to 1600 px and location data removed before upload."), file, prev,
       el("label", { for: "c" }, "Caption (optional)"), cap,
       el("label", {}, "Who can see this?"), choice, err, btn);
     form.addEventListener("submit", async (e) => {
@@ -202,13 +227,19 @@
       err.textContent = "";
       const f = file.files[0];
       if (!f) { err.textContent = "Pick an image first"; return; }
-      if (f.size > 5 * 1024 * 1024) { err.textContent = "Image too big lah. Max 5 MB."; return; }
-      const fd = new FormData();
-      fd.append("image", f);
-      fd.append("caption", cap.value);
-      fd.append("visibility", form.querySelector("input[name=vis]:checked").value);
+      if (!["image/jpeg", "image/png", "image/webp"].includes(f.type)) { err.textContent = "Only JPEG, PNG or WebP"; return; }
+      if (f.size > 25 * 1024 * 1024) { err.textContent = "That file is huge lah. Pick one under 25 MB."; return; }
       btn.disabled = true;
-      try { await api("/api/posts", { method: "POST", form: fd }); toast("Posted!"); go("#/"); }
+      try {
+        // Redrawing on a canvas throws away EXIF (GPS location, camera info) and shrinks the photo.
+        const clean = await shrink(f);
+        const fd = new FormData();
+        fd.append("image", clean, "photo.jpg");
+        fd.append("caption", cap.value);
+        fd.append("visibility", form.querySelector("input[name=vis]:checked").value);
+        await api("/api/posts", { method: "POST", form: fd });
+        toast("Posted!"); go("#/");
+      }
       catch (ex) { err.textContent = ex.message; }
       finally { btn.disabled = false; }
     });
