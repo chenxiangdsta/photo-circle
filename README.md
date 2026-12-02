@@ -59,7 +59,7 @@ cd worker
 npm test
 ```
 
-Applies the migrations to a throwaway local database, starts a local Worker, and runs 84 checks (accounts, privacy, friends, profile pages, per-login demo views, login and signup rate limits). It touches nothing on Cloudflare.
+Applies the migrations to a throwaway local database, starts a local Worker, and runs 155 checks (accounts, privacy, friends, profile pages, metadata stripping, per-login demo views, login, per-IP and signup rate limits). It touches nothing on Cloudflare.
 
 ## Deploy (owner only)
 
