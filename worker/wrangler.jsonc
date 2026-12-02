@@ -1,0 +1,22 @@
+{
+  "name": "photo-circle",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-01",
+  // Static frontend. Only /api/* and /img/* run the Worker code, rest is served straight from public/.
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*", "/img/*"]
+  },
+  // Photos live INSIDE this database (table post_images), so no R2 and no credit card needed.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "photo-circle",
+      "database_id": "0f451713-01a5-4c4a-9d38-3c5d7a332fe7",
+      "migrations_dir": "migrations"
+    }
+  ]
+  // Secret (set by the owner, never committed):  npx wrangler secret put INVITE_CODE
+  // Local dev value goes in .dev.vars (gitignored).
+}

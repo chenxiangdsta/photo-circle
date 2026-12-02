@@ -10,66 +10,87 @@
 <main>
   <nav><a href="photo-circle-design.html">Design plan</a></nav>
   <h1>Photo Circle: architecture plan</h1>
-  <p class="lede">Code structure, data, security and hosting.</p>
+  <p class="lede">Code structure, data, security and hosting. The app runs on Cloudflare's free plan as a demo for about 10 users.</p>
+
+  <h2>Hosting decision</h2>
+  <p>Cloudflare Workers with a D1 database, on the free plan, at a <code>*.workers.dev</code> address. Chosen over AWS because there is no server to patch, HTTPS and DDoS protection are included, and it costs nothing at this scale with no card on file. The cost was a rewrite: the original Python standard-library server (SQLite file on local disk, <code>http.server</code>) cannot run on Workers, so the backend was rewritten in TypeScript with identical behaviour. The Python server lives in git history only, so two versions cannot drift apart. A custom domain can be added later.</p>
+  <p>Photos are stored inside D1 as blobs rather than in R2, because R2 needs a payment card on file even for its free tier. Each stored photo is capped at 1.5 MB (D1 allows 2 MB per value), which the browser-side resize guarantees. Moving to R2 later only changes the image read and write code.</p>
 
   <h2>Structure</h2>
-  <p>Self-contained folder <code>photo-circle/</code>. One Python standard-library server, <code>server.py</code> (<code>http.server</code>, <code>sqlite3</code>, <code>hashlib.scrypt</code>), no pip or npm, no build step, no CDN scripts. The frontend is static HTML, CSS and JS in <code>static/</code> and talks to a JSON API. Runtime data lives in <code>data/</code> (SQLite file and <code>uploads/</code>), which is never served statically.</p>
-  <p>Server-only: real authentication and friends-only visibility cannot be enforced in the browser, so a pure static app was rejected.</p>
+  <table>
+    <tr><th>Path</th><th>What it is</th></tr>
+    <tr><td><code>worker/src/index.ts</code></td><td>The whole backend: router, auth, friends, feeds, posts, image serving</td></tr>
+    <tr><td><code>worker/public/</code></td><td>Static frontend (HTML, CSS, JS) served by Workers Static Assets. Only <code>/api/*</code> and <code>/img/*</code> run Worker code</td></tr>
+    <tr><td><code>worker/migrations/</code></td><td>D1 schema. Additive migrations only, never destructive, so live data (including the bots) survives every deploy</td></tr>
+    <tr><td><code>worker/scripts/</code></td><td><code>seed.mjs</code> (seeding through the public API) and <code>run-tests.mjs</code></td></tr>
+    <tr><td><code>worker/test/</code></td><td>API, demo-view and rate-limit checks</td></tr>
+    <tr><td><code>worker/seed-assets/</code></td><td>Pre-drawn demo photos plus <code>manifest.json</code>, produced by <code>tools/make_demo_images.py</code></td></tr>
+  </table>
 
-  <h2>Data model (SQLite)</h2>
+  <h2>Data model (D1 / SQLite)</h2>
   <table>
     <tr><th>Table</th><th>Columns</th></tr>
-    <tr><td>users</td><td>id, username (unique, nocase), pw_salt, pw_hash, created_at</td></tr>
+    <tr><td>users</td><td>id, username (unique, nocase), pw_salt, pw_hash, pw_iter, created_at</td></tr>
     <tr><td>sessions</td><td>token_hash (sha256 of cookie token), user_id, expires_at</td></tr>
-    <tr><td>friendships</td><td>requester_id, addressee_id, status (<code>pending</code> or <code>accepted</code>), unique per unordered pair</td></tr>
-    <tr><td>posts</td><td>id, user_id, filename (random hex plus extension), caption, visibility (<code>friends</code> default, or <code>everyone</code>), created_at</td></tr>
+    <tr><td>friendships</td><td>requester_id, addressee_id, status (<code>pending</code> or <code>accepted</code>), created_at</td></tr>
+    <tr><td>posts</td><td>id, user_id, caption, visibility (<code>friends</code> default, or <code>everyone</code>), mime, created_at</td></tr>
+    <tr><td>post_images</td><td>post_id, data (BLOB). Kept apart from <code>posts</code> so feed queries never read image bytes</td></tr>
+    <tr><td>login_attempts</td><td>key, at. Failed logins and failed invite codes, so rate limiting survives restarts</td></tr>
   </table>
 
   <h2>Auth</h2>
   <ul>
-    <li>Passwords hashed with scrypt and a random per-user salt, compared in constant time.</li>
-    <li>Session token is 32 random bytes in an <code>HttpOnly; SameSite=Strict</code> cookie. Only its sha256 is stored. 7 day expiry. Logout deletes the row.</li>
-    <li>Login attempts limited per username and client IP (5 failures per 5 minutes, in memory).</li>
-    <li>State-changing requests require <code>Content-Type: application/json</code> or multipart plus a same-origin <code>Origin</code> header check, as CSRF defence on top of SameSite.</li>
+    <li>Signup needs the shared invite code, stored as the Cloudflare secret <code>INVITE_CODE</code> (set by the owner with <code>wrangler secret put</code>, never committed). It is compared in constant time. With no secret set, signup is closed.</li>
+    <li>Passwords use PBKDF2-SHA256 at 100,000 iterations (the Workers maximum) with a random per-user salt. The iteration count is stored per user so it can be raised later. Constant-time compare, and a dummy hash for unknown usernames so timing does not reveal who exists. scrypt from the old server is not available on Workers.</li>
+    <li>Session token is 32 random bytes in an <code>HttpOnly; SameSite=Strict; Secure</code> cookie (Secure is added automatically on https). Only its sha256 is stored. 7 day expiry. Expired sessions are deleted on each login. Logout deletes the row.</li>
+    <li>Rate limiting is stored in D1: 5 failed logins per username and IP per 5 minutes, and 5 failed invite codes per IP per 5 minutes.</li>
+    <li>Non-GET requests with an <code>Origin</code> header must match the site's own host (CSRF defence on top of SameSite).</li>
+    <li>Static pages carry a Content-Security-Policy, <code>X-Frame-Options: DENY</code>, <code>nosniff</code> and a same-origin referrer policy, set in <code>worker/public/_headers</code>.</li>
   </ul>
 
   <h2>API</h2>
   <table>
     <tr><th>Route</th><th>Purpose</th></tr>
-    <tr><td>POST /api/register, /api/login, /api/logout; GET /api/me</td><td>Accounts and session</td></tr>
+    <tr><td>GET /api/health</td><td>Open liveness check</td></tr>
+    <tr><td>POST /api/register, /api/login, /api/logout; GET /api/me</td><td>Accounts and session. Register takes <code>username</code>, <code>password</code>, <code>invite</code></td></tr>
     <tr><td>GET /api/users/search?q=</td><td>Partial username search, min 3 chars, max 10, excludes self</td></tr>
     <tr><td>GET /api/friends</td><td>Friends, incoming and outgoing requests</td></tr>
     <tr><td>POST /api/friends/request, /accept, /decline, /remove</td><td>Befriending (cancel uses remove on a pending row)</td></tr>
     <tr><td>GET /api/feed?before=</td><td>Own plus friends' posts (any visibility), newest first, 10 per page</td></tr>
     <tr><td>GET /api/explore?before=</td><td>Posts with visibility <code>everyone</code> by other users, newest first, 10 per page</td></tr>
-    <tr><td>GET /api/profile/{username}?before=</td><td>Returns <code>user</code> (id, username, relation: <code>self</code>, <code>friend</code>, <code>none</code>, <code>sent</code> or <code>incoming</code>) plus that user's posts only, newest first, 10 per page. Self or friend gets all posts; anyone else gets only <code>everyone</code> posts. 404 for an unknown user, 401 when logged out</td></tr>
-    <tr><td>POST /api/posts</td><td>Multipart upload (<code>image</code>, <code>caption</code>, <code>visibility</code>), logged in only. Any visibility value other than the two allowed ones is rejected with 400; a missing value defaults to <code>friends</code></td></tr>
+    <tr><td>GET /api/profile/{username}?before=</td><td>Returns <code>user</code> (id, username, relation: <code>self</code>, <code>friend</code>, <code>none</code>, <code>sent</code> or <code>incoming</code>) plus that user's posts only. Self or friend gets all posts; anyone else gets only <code>everyone</code> posts. 404 for an unknown user</td></tr>
+    <tr><td>POST /api/posts</td><td>Multipart upload (<code>image</code>, <code>caption</code>, <code>visibility</code>), logged in only. Invalid visibility is rejected with 400; a missing value defaults to <code>friends</code></td></tr>
     <tr><td>DELETE /api/posts/{id}</td><td>Author only</td></tr>
     <tr><td>GET /img/{id}</td><td>Image bytes, only if the viewer is logged in and (post is <code>everyone</code>, or viewer is the author, or viewer is an accepted friend of the author)</td></tr>
   </table>
+  <p>Every route except health, register and login needs a session and otherwise returns 401.</p>
 
   <h2>Image handling</h2>
   <ul>
-    <li>Type decided by file signature (JPEG, PNG, WebP), never by the extension the client sent. Max 5 MB.</li>
-    <li>Saved under a random filename in <code>data/uploads/</code>. Served only via <code>/img/{id}</code>, which checks the session and the post's visibility and friendship on every request, so unfriending takes effect at once. Image requests without a session always get 401, so <em>Everyone</em> never means anonymous. Responses carry <code>X-Content-Type-Options: nosniff</code> and <code>Cache-Control: private</code>.</li>
-    <li>Square crop is done in CSS (<code>object-fit: cover</code>), not by re-encoding.</li>
+    <li><strong>Browser side:</strong> the Post form redraws the photo on a canvas, resizes it to at most 1600 px, and re-encodes it as JPEG. This strips EXIF metadata such as GPS location and keeps files small, stepping quality down until the result fits under 1.4 MB. The server cannot verify the stripping happened, which is acceptable for a small trusted demo group.</li>
+    <li><strong>Server side:</strong> the type is decided from the file signature (JPEG, PNG, WebP), never from what the client claims. Maximum 1.5 MB. Stored in <code>post_images</code>.</li>
+    <li><strong>Serving:</strong> only via <code>/img/{id}</code>, which checks the session, the post's visibility and friendship on every request, so unfriending takes effect at once. Missing and forbidden both return 404. Responses carry <code>nosniff</code> and <code>Cache-Control: private</code>. Image requests without a session always get 401, so <em>Everyone</em> never means anonymous.</li>
   </ul>
 
-  <h2>Migration and seeding</h2>
+  <h2>Seeding</h2>
+  <p><code>worker/scripts/seed.mjs</code> creates data only through the public API, so it exercises the real rules. It needs the invite code in the <code>INVITE_CODE</code> environment variable. It registers four bots with random discarded passwords and uploads their eight public photos. They are permanent residents of the database. It is idempotent: existing bots are skipped, demo users are logged into, and posts already present are not repeated. The <code>--demo</code> flag adds four logins with a known public password, friendships and six mixed-visibility posts, for local use only. Never run <code>--demo</code> against the live site.</p>
+
+  <h2>Testing</h2>
+  <p><code>npm test</code> (in <code>worker/</code>) applies the migrations to a throwaway local D1 database, starts a local Worker with <code>wrangler dev</code>, and runs 85 checks: accounts, invite code, privacy, friends, profile pages, the per-login demo views and rate limits. It touches nothing on Cloudflare. Deploys happen only after it passes.</p>
+
+  <h2>Known limits</h2>
   <ul>
-    <li><code>init()</code> adds the <code>visibility</code> column to an existing <code>posts</code> table with default <code>friends</code>, so old databases keep working and old posts stay private.</li>
-    <li><code>seed.py</code> imports <code>server.py</code> for the DB and password hashing, draws six landscape types (sunset, ocean, dunes, starry night, forest mist, aurora) at 512x512 with stdlib only, and writes PNGs to <code>data/uploads/</code>. It is idempotent: existing users, friendships and already-seeded captions are skipped. Bot passwords are random and discarded. With <code>--demo</code> it also creates four users with a known public password, three friendship rows (two accepted, one pending) and six posts with mixed visibility, inserted straight into the database through the same <code>server.init()</code> and <code>hash_pw()</code> the app uses.</li>
+    <li>The free plan allows 10 ms of CPU per request. Password hashing is the heaviest step, so login and signup are measured after deploy; if they exceed the limit the options are a paid plan or fewer iterations, decided by the owner.</li>
+    <li>Metadata stripping is done in the browser and cannot be enforced by the server.</li>
+    <li>Photos in D1 share the database's 5 GB free storage. That is thousands of photos at this size.</li>
+    <li>Not built: password reset, email verification, reporting and blocking, account deletion. Fine for an invite-only demo, required before opening signup to the public.</li>
   </ul>
-
-  <h2>Hosting</h2>
-  <p>Local only: <code>python server.py</code> serves on port 5175 bound to 127.0.0.1. <code>.claude/launch.json</code> has a <code>photo-circle</code> entry. Cookies are not marked Secure because it runs over local http; put it behind https before any real deployment.</p>
 
   <h2>Files touched</h2>
   <ul>
-    <li><code>photo-circle/server.py</code></li>
-    <li><code>photo-circle/seed.py</code></li>
-    <li><code>photo-circle/static/index.html</code>, <code>style.css</code>, <code>app.js</code></li>
-    <li><code>.claude/launch.json</code></li>
+    <li><code>photo-circle/worker/</code> (all of it), <code>photo-circle/tools/make_demo_images.py</code></li>
+    <li>Removed: <code>photo-circle/server.py</code>, <code>photo-circle/seed.py</code> (Python server, in git history only)</li>
+    <li><code>.claude/launch.json</code> (the <code>photo-circle</code> entry now starts <code>wrangler dev</code> on port 5175)</li>
   </ul>
 </main>
 </body>

@@ -1,0 +1,112 @@
+{
+  "bots": [
+    "sunny_sam",
+    "ocean_olly",
+    "night_owl_nia",
+    "pine_paula"
+  ],
+  "botPosts": [
+    {
+      "user": "pine_paula",
+      "file": "pine_paula-1.png",
+      "caption": "Misty morning on the ridge"
+    },
+    {
+      "user": "sunny_sam",
+      "file": "sunny_sam-2.png",
+      "caption": "Golden hour on the dunes"
+    },
+    {
+      "user": "night_owl_nia",
+      "file": "night_owl_nia-3.png",
+      "caption": "Clear skies and a crescent moon"
+    },
+    {
+      "user": "ocean_olly",
+      "file": "ocean_olly-4.png",
+      "caption": "Sun going down over the water"
+    },
+    {
+      "user": "sunny_sam",
+      "file": "sunny_sam-5.png",
+      "caption": "Purple skies tonight"
+    },
+    {
+      "user": "pine_paula",
+      "file": "pine_paula-6.png",
+      "caption": "Lost in the pines"
+    },
+    {
+      "user": "night_owl_nia",
+      "file": "night_owl_nia-7.png",
+      "caption": "Chasing the northern lights"
+    },
+    {
+      "user": "ocean_olly",
+      "file": "ocean_olly-8.png",
+      "caption": "Calm evening, no wind"
+    }
+  ],
+  "demoUsers": [
+    "alice_demo",
+    "bob_demo",
+    "carol_demo",
+    "dave_demo"
+  ],
+  "demoPassword": "demo-pass-123",
+  "demoFriendships": [
+    [
+      "alice_demo",
+      "bob_demo",
+      "accepted"
+    ],
+    [
+      "bob_demo",
+      "carol_demo",
+      "accepted"
+    ],
+    [
+      "carol_demo",
+      "alice_demo",
+      "pending"
+    ]
+  ],
+  "demoPosts": [
+    {
+      "user": "carol_demo",
+      "file": "carol_demo-1.png",
+      "caption": "Carol: stargazing (friends only)",
+      "visibility": "friends"
+    },
+    {
+      "user": "alice_demo",
+      "file": "alice_demo-2.png",
+      "caption": "Alice: desert trip (everyone)",
+      "visibility": "everyone"
+    },
+    {
+      "user": "bob_demo",
+      "file": "bob_demo-3.png",
+      "caption": "Bob: beach day (friends only)",
+      "visibility": "friends"
+    },
+    {
+      "user": "alice_demo",
+      "file": "alice_demo-4.png",
+      "caption": "Alice: sunset from home (friends only)",
+      "visibility": "friends"
+    },
+    {
+      "user": "carol_demo",
+      "file": "carol_demo-5.png",
+      "caption": "Carol: northern lights (everyone)",
+      "visibility": "everyone"
+    },
+    {
+      "user": "bob_demo",
+      "file": "bob_demo-6.png",
+      "caption": "Bob: hike (everyone)",
+      "visibility": "everyone"
+    }
+  ]
+}
